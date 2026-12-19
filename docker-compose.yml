@@ -1,0 +1,20 @@
+services:
+  bot:
+    build: { context: ., dockerfile: docker/Dockerfile }
+    env_file: .env
+    volumes: [./data:/app/data]
+    depends_on: [searxng]
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    volumes:
+      - ./data/site:/usr/share/nginx/html:ro
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports: ["8080:80"]
+    restart: unless-stopped
+
+  searxng:
+    image: searxng/searxng:latest
+    volumes: [./docker/searxng:/etc/searxng]
+    restart: unless-stopped

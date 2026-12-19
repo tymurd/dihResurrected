@@ -1,0 +1,38 @@
+# dihResurrected
+
+Discord roleplay bot for one channel. It reads recent channel history, talks through
+OpenRouter (DeepSeek V3.2), and has tools for md-file memory, SearXNG search, link
+reading, self-editing persona, reactions, and editing a small nginx-served site.
+
+## Commands
+- `uv sync` / `uv run dihresurrected` (needs `.env`, see `.env.example`)
+- `uv run pytest` / `uv run ruff check . && uv run ruff format .`
+- `docker compose up --build` runs the full stack (bot + nginx + searxng)
+
+## Layout
+- `src/dihresurrected/discord_io/` Discord events, history rendering, media to text, sending
+- `llm/` OpenRouter client, prompt assembly, vision captioning, agent tool loop
+- `tools/` one module per tool group, registered via `@tool` in `tools/registry.py`
+- `behavior/` when to act: triggers, engagement gate, heartbeat
+- `prompts/system.md` fixed rules (the model must NOT be able to edit it)
+- `data/` runtime volume: persona.md, memory/, site/, state.db (gitignored)
+
+## Rules
+- **Cache-stable prompts.** DeepSeek prefix caching needs byte-identical prefixes. Keep
+  the order in `llm/prompt.py`: system → tools → persona → memory index → transcript →
+  dynamic tail. Never put timestamps, random values or unordered dicts early. The
+  transcript window is append-only (sticky) and only trims at the threshold. Check
+  `cached_tokens` in logs after prompt changes.
+- **The chat model is text-only.** Media gets to it only as captions from `llm/vision.py`.
+- **Tools never raise.** Return an error string the model can act on.
+- **File tools are sandboxed.** Memory paths stay inside `data/memory/`, site tools only
+  touch `index.html`/`style.css`. Validate and slugify names and reject traversal.
+  Persona and site edits are snapshotted before writing.
+- **`open_link` blocks private/loopback IPs** (SSRF). SearXNG is reached only through `web_search`.
+- New tool: add the function in `tools/`, decorate it, add a test. The schema comes from the
+  signature and docstring.
+- All Discord and LLM I/O is async. Never block the event loop (run Pillow/pypdf in `asyncio.to_thread`).
+- Tests use a fake LLM client and fake Discord messages. No network in tests.
+
+## Status
+Full design: `docs/PLAN.md`. Build in its phase order (skeleton → talk → tools → senses → life → polish).

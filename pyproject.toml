@@ -1,0 +1,41 @@
+[project]
+name = "dihresurrected"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "TymurD", email = "tymur2910@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiosqlite>=0.22.1",
+    "discord-py>=2.4",
+    "httpx>=0.29.0",
+    "openai>=3.74.1",
+    "pillow>=13.0.0",
+    "pydantic-settings>=2.16.4",
+    "pypdf>=7.4.2",
+    "trafilatura>=2.4.0",
+]
+
+[project.scripts]
+dihresurrected = "dihresurrected:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
