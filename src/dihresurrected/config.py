@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     discord_token: str
     channel_id: int
     admin_user_id: int | None = None
+    bot_aliases: list[str] = []  # extra names that count as addressing the bot
     openrouter_api_key: str
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     chat_model: str = "deepseek/deepseek-v3.2"
@@ -16,7 +17,7 @@ class Settings(BaseSettings):
     gate_model: str = "deepseek/deepseek-v3.2"
     provider_order: list[str] = ["DeepSeek"]
 
-    searxng_url: str = "http://searxng:8080"
+    searxng_url: str = "http://localhost:8888"  # compose overrides this in the container
     data_dir: Path = Path("data")
     prompts_dir: Path = Path("prompts")
 
@@ -26,7 +27,9 @@ class Settings(BaseSettings):
     history_min: int = 50  # sticky window trims back to this many messages
     history_max: int = 80  # ...once it grows past this
     max_agent_steps: int = 6
-    debounce_seconds: float = 5.0
+    debounce_seconds: float = 3.0
+    reaction_lines: int = 5  # only the last N transcript lines show reactions
+    max_reply_tokens: int = 1024
 
     @property
     def memory_dir(self) -> Path:

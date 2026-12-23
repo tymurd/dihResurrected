@@ -1,0 +1,60 @@
+"""Send replies like a person: typing indicator, split into a few messages."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import discord
+
+MAX_LEN = 2000
+MAX_PARTS = 3
+ALLOWED_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True)
+
+
+def chunk(text: str, limit: int = MAX_LEN) -> list[str]:
+    """Split text into pieces under `limit`, preferring newline then space boundaries."""
+    out: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut <= 0:
+            cut = text.rfind(" ", 0, limit)
+        if cut <= 0:
+            cut = limit
+        out.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    if text:
+        out.append(text)
+    return out
+
+
+def split_reply(text: str, max_parts: int = MAX_PARTS) -> list[str]:
+    """Blank lines separate messages; anything past max_parts is merged into the last one."""
+    parts = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    if len(parts) > max_parts:
+        parts = parts[: max_parts - 1] + ["\n\n".join(parts[max_parts - 1 :])]
+    return [piece for p in parts for piece in chunk(p)]
+
+
+def typing_delay(text: str) -> float:
+    """Roughly 30 chars/s with a floor and a cap, so long replies don't stall forever."""
+    return min(0.6 + len(text) * 0.033, 7.0)
+
+
+async def send_reply(
+    channel: Any,
+    text: str,
+    reply_to: Any = None,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> list[Any]:
+    sent = []
+    for i, part in enumerate(split_reply(text)):
+        async with channel.typing():
+            await sleep(typing_delay(part))
+        kwargs: dict[str, Any] = {"allowed_mentions": ALLOWED_MENTIONS}
+        if i == 0 and reply_to is not None:
+            kwargs.update(reference=reply_to, mention_author=False)
+        sent.append(await channel.send(part, **kwargs))
+    return sent

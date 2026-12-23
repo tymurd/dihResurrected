@@ -8,8 +8,12 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 - `uv sync` / `uv run dihresurrected` (needs `.env`, see `.env.example`)
 - `uv run pytest` / `uv run ruff check . && uv run ruff format .`
 - `docker compose up --build` runs the full stack (bot + nginx + searxng)
+- `.env` holds only values that are the same locally and in Docker (tokens, ids, models, TZ).
+  Container-only values (`DATA_DIR=/app/data`, `SEARXNG_URL=http://searxng:8080`) live in
+  `docker-compose.yml` under `environment:`. Never put them in `.env`.
 
 ## Layout
+- `src/dihresurrected/brain.py` one turn: fetch history → prompt → agent → send (Discord-free, testable)
 - `src/dihresurrected/discord_io/` Discord events, history rendering, media to text, sending
 - `llm/` OpenRouter client, prompt assembly, vision captioning, agent tool loop
 - `tools/` one module per tool group, registered via `@tool` in `tools/registry.py`
@@ -22,7 +26,8 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
   the order in `llm/prompt.py`: system → tools → persona → memory index → transcript →
   dynamic tail. Never put timestamps, random values or unordered dicts early. The
   transcript window is append-only (sticky) and only trims at the threshold. Check
-  `cached_tokens` in logs after prompt changes.
+  `cached_tokens` in logs after prompt changes. Edits and deletions never rewrite old lines:
+  they are appended as event lines (`message_events` table, `render_event`).
 - **The chat model is text-only.** Media gets to it only as captions from `llm/vision.py`.
 - **Tools never raise.** Return an error string the model can act on.
 - **File tools are sandboxed.** Memory paths stay inside `data/memory/`, site tools only
@@ -36,3 +41,4 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 
 ## Status
 Full design: `docs/PLAN.md`. Build in its phase order (skeleton → talk → tools → senses → life → polish).
+Done: phase 1 (skeleton), phase 2 (mention replies, sticky transcript, agent loop, sender).

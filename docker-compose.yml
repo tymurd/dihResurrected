@@ -2,6 +2,10 @@ services:
   bot:
     build: { context: ., dockerfile: docker/Dockerfile }
     env_file: .env
+    # Container-only values. These override .env, so .env stays usable for `uv run`.
+    environment:
+      DATA_DIR: /app/data
+      SEARXNG_URL: http://searxng:8080
     volumes: [./data:/app/data]
     depends_on: [searxng]
     restart: unless-stopped
@@ -17,4 +21,5 @@ services:
   searxng:
     image: searxng/searxng:latest
     volumes: [./docker/searxng:/etc/searxng]
+    ports: ["127.0.0.1:8888:8080"]  # reachable from the host for local runs, not from outside
     restart: unless-stopped

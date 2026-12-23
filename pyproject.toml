@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pypdf>=7.4.2",
     "trafilatura>=2.4.0",
+    "tzdata>=2026.6",
 ]
 
 [project.scripts]

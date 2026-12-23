@@ -455,6 +455,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pypdf" },
     { name = "trafilatura" },
+    { name = "tzdata" },
 ]
 
 [package.dev-dependencies]
@@ -474,6 +475,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pypdf", specifier = ">=7.4.2" },
     { name = "trafilatura", specifier = ">=2.4.0" },
+    { name = "tzdata", specifier = ">=2026.6" },
 ]
 
 [package.metadata.requires-dev]
