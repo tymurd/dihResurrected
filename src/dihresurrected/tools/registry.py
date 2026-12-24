@@ -41,6 +41,7 @@ class ToolContext:
     settings: Any = None
     store: Any = None
     channel: Any = None
+    http: Any = None  # shared httpx.AsyncClient for web tools
     silent: bool = False  # set by stay_silent to end the turn without a message
     notes: list[str] = field(default_factory=list)  # free-form log of what tools did
 

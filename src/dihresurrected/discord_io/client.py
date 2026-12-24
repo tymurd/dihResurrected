@@ -2,13 +2,14 @@ import logging
 from datetime import UTC, datetime
 
 import discord
+import httpx
 
 from ..behavior.triggers import Trigger, TurnScheduler, is_addressed
 from ..brain import Brain
 from ..config import Settings
 from ..llm.client import OpenRouterClient
 from ..storage.db import Store
-from ..tools.registry import registry
+from ..tools import registry
 from .history import message_text, view_from_message
 
 log = logging.getLogger(__name__)
@@ -24,12 +25,17 @@ class Bot(discord.Client):
         self.store: Store | None = None
         self.brain: Brain | None = None
         self.scheduler: TurnScheduler | None = None
+        self.web_http: httpx.AsyncClient | None = None
 
     async def setup_hook(self) -> None:
         self.store = await Store.open(self.settings.db_path)
         await self.store.prune_messages()
         llm = OpenRouterClient(self.settings, on_usage=self.store.log_usage)
-        self.brain = Brain(self.settings, self.store, llm, registry)
+        self.web_http = httpx.AsyncClient(
+            headers={"User-Agent": "Mozilla/5.0 (compatible; dihbot/0.1)"},
+            timeout=20,
+        )
+        self.brain = Brain(self.settings, self.store, llm, registry, http=self.web_http)
         self.scheduler = TurnScheduler(self._run_turn, self.settings.debounce_seconds)
 
     async def on_ready(self) -> None:
@@ -103,5 +109,7 @@ class Bot(discord.Client):
         if self.scheduler:
             await self.scheduler.shutdown()
         await super().close()
+        if self.web_http:
+            await self.web_http.aclose()
         if self.store:
             await self.store.close()

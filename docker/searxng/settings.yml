@@ -1,6 +1,6 @@
 use_default_settings: true
 server:
-  secret_key: "change-me"
+  secret_key: "overridden-by-SEARXNG_SECRET-env"  # set in .env, see docker-compose.yml
   limiter: false
   image_proxy: false
 search:

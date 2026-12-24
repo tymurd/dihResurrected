@@ -25,6 +25,7 @@ from .llm.agent import Agent, AgentResult
 from .llm.client import ChatModel
 from .llm.prompt import PromptParts, build_messages
 from .storage.db import Store, snowflake_at
+from .tools.memory import memory_index
 from .tools.registry import ToolContext, ToolRegistry
 
 log = logging.getLogger(__name__)
@@ -37,10 +38,12 @@ class Brain:
         store: Store,
         llm: ChatModel,
         registry: ToolRegistry,
+        http: Any = None,
     ):
         self.settings = settings
         self.store = store
         self.registry = registry
+        self.http = http
         self.agent = Agent(llm, registry, settings.max_agent_steps)
         self.window = StickyWindow(settings.history_min, settings.history_max)
         self.tz = ZoneInfo(settings.tz)
@@ -91,10 +94,10 @@ class Brain:
         }
         return self.window.render(reactions, self.settings.reaction_lines)
 
-    def read_prompt_files(self) -> tuple[str, str]:
+    def read_prompt_files(self) -> tuple[str, str, str]:
         system = (self.settings.prompts_dir / "system.md").read_text()
         persona = self.settings.persona_path.read_text()
-        return system, persona
+        return system, persona, memory_index(self.settings.memory_dir)
 
     async def tail(self, trigger: Trigger) -> str:
         now = datetime.now(self.tz).strftime("%a %Y-%m-%d %H:%M")
@@ -102,7 +105,10 @@ class Brain:
         if trigger.reason == "addressed" and trigger.message_id:
             ref = await self.store.ref_for(trigger.message_id)
             lines.append(f"{trigger.author} is talking to you (#{ref}).")
-        lines.append("Write your next chat message, or nothing at all to stay quiet.")
+        lines.append(
+            "Stay in character: your persona's voice, opinions and quirks come first. "
+            "Write your next chat message, or nothing at all to stay quiet."
+        )
         return "\n".join(lines)
 
     # --- turn -----------------------------------------------------------------
@@ -110,17 +116,23 @@ class Brain:
     async def run_turn(self, channel: Any, self_id: int, trigger: Trigger) -> AgentResult:
         views = await self.fetch_views(channel, self_id)
         transcript = await self.update_transcript(views)
-        system, persona = self.read_prompt_files()
+        system, persona, memories = self.read_prompt_files()
         parts = PromptParts(
             system=system,
             persona=persona,
-            memory_index="",  # phase 3
+            memory_index=memories,
             transcript=transcript,
             tail=await self.tail(trigger),
         )
-        ctx = ToolContext(settings=self.settings, store=self.store, channel=channel)
+        ctx = ToolContext(settings=self.settings, store=self.store, channel=channel, http=self.http)
         result = await self.agent.run(build_messages(parts), ctx)
-        log.info("turn %s -> steps=%d silent=%s", trigger.reason, result.steps, result.silent)
+        log.info(
+            "turn %s -> steps=%d silent=%s %s",
+            trigger.reason,
+            result.steps,
+            result.silent,
+            "; ".join(ctx.notes),
+        )
 
         if result.text:
             # Use a Discord reply only if the chat has moved on since the trigger message.

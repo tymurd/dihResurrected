@@ -1,7 +1,9 @@
 """Prompt assembly in cache-stable order.
 
 Order matters for DeepSeek's prefix cache: most stable first, most volatile last.
-  system.md -> persona -> memory index -> transcript (sticky) -> dynamic tail
+  persona -> system.md rules -> memory index -> transcript (sticky) -> dynamic tail
+The persona goes first (not after the rules) so the character frames everything else;
+it changes rarely, so the cache cost is the same.
 Tool schemas travel in the API's `tools` field and are sorted by the registry.
 Never put timestamps or anything random before the tail.
 """
@@ -22,7 +24,7 @@ class PromptParts:
 
 
 def build_messages(p: PromptParts) -> list[dict[str, Any]]:
-    system = p.system.strip() + "\n\n" + p.persona.strip()
+    system = "# Who you are\n" + p.persona.strip() + "\n\n" + p.system.strip()
     if p.memory_index.strip():
         system += (
             "\n\n# Things you remember\n"

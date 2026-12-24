@@ -20,9 +20,10 @@ def test_tail_and_new_lines_only_change_the_end():
     assert b.startswith(prefix)
 
 
-def test_order_system_persona_memory():
+def test_order_persona_system_memory():
     msgs = build_messages(parts(memory="- bob: likes trains"))
     sys = msgs[0]["content"]
-    assert sys.index("SYSTEM") < sys.index("PERSONA") < sys.index("bob: likes trains")
+    assert sys.startswith("# Who you are\nPERSONA")
+    assert sys.index("PERSONA") < sys.index("SYSTEM") < sys.index("bob: likes trains")
     assert msgs[1]["content"].endswith("now 12:00")
     assert "Things you remember" not in build_messages(parts())[0]["content"]

@@ -21,5 +21,8 @@ services:
   searxng:
     image: searxng/searxng:latest
     volumes: [./docker/searxng:/etc/searxng]
+    # Only this one value from .env, so the bot's tokens never reach this container.
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?set SEARXNG_SECRET in .env (openssl rand -hex 32)}
     ports: ["127.0.0.1:8888:8080"]  # reachable from the host for local runs, not from outside
     restart: unless-stopped

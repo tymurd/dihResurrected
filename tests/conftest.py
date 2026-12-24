@@ -70,3 +70,10 @@ async def store(settings):
     st = await Store.open(settings.db_path)
     yield st
     await st.close()
+
+
+@pytest.fixture
+def ctx(settings, store):
+    from dihresurrected.tools.registry import ToolContext
+
+    return ToolContext(settings=settings, store=store)

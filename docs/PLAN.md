@@ -35,7 +35,7 @@ src/dihresurrected/
     search.py            # web_search -> SearXNG JSON
     web.py               # open_link -> fetch + extract (SSRF guard, size/time caps)
     persona.py           # persona_view, persona_edit (str-replace) / persona_rewrite, keeps history
-    website.py           # site_read, site_write / site_edit for index.html|style.css only, versioned
+    website.py           # site_read, site_write / site_edit for index.html only (inline CSS/JS), versioned
     discord_tools.py     # react(ref, emoji), stay_silent(), pin awareness is passive
   behavior/
     triggers.py          # decides WHEN to run the agent (mention/reply/name -> always; else engagement)
@@ -47,7 +47,7 @@ prompts/
   system.md              # FIXED core rules (format, tool usage, Discord etiquette). Not model-editable
   persona.default.md     # seed persona, copied to data/ on first run
 data/                    # docker volume (gitignored)
-  persona.md, persona_history/, memory/*.md, site/{index.html,style.css}, site_history/, state.db
+  persona.md, persona_history/, memory/*.md, site/index.html, site_history/, state.db
 tests/
 docker/
   Dockerfile, nginx.conf, searxng/settings.yml
@@ -88,7 +88,7 @@ OpenRouter: `provider: {order: ["DeepSeek"], allow_fallbacks: true}` and `usage:
 | `web_search(query)` | SearXNG `format=json`, top 5 results (title/url/snippet) |
 | `open_link(url)` | httpx + trafilatura, 8k-char cap; blocks private IPs |
 | `persona_view()` / `persona_edit(old,new)` / `persona_rewrite(text, reason)` | every change is snapshotted to `persona_history/` with the reason; size cap ~6k chars |
-| `site_read(file)` / `site_edit(file, old, new)` / `site_write(file, content)` | only `index.html` and `style.css`; versioned; size cap |
+| `site_read()` / `site_edit(old, new)` / `site_write(content)` | only `index.html`, CSS/JS inline; versioned; size cap |
 | `react(ref, emoji)` | unicode or server custom emoji by name |
 | `stay_silent(reason)` | explicitly ends the turn with no message |
 
@@ -135,7 +135,7 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 - **The chat model is text-only.** Media gets to it only as captions from `llm/vision.py`.
 - **Tools never raise.** Return an error string the model can act on.
 - **File tools are sandboxed.** Memory paths stay inside `data/memory/`, site tools only
-  touch `index.html`/`style.css`. Validate and slugify names and reject traversal.
+  touch `index.html` (CSS/JS inline). Validate and slugify names and reject traversal.
   Persona and site edits are snapshotted before writing.
 - **`open_link` blocks private/loopback IPs** (SSRF). SearXNG is reached only through `web_search`.
 - New tool: add the function in `tools/`, decorate it, add a test. The schema comes from the

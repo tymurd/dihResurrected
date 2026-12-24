@@ -78,3 +78,24 @@ async def test_prefix_stable_across_turns(settings, store):
     old_transcript = first.split("\n\n---\n")[0]
     assert second.startswith(old_transcript)
     assert ch.sent == []  # empty replies are silence
+
+
+async def test_tools_run_inside_a_turn_and_memory_shows_up(settings, store):
+    from conftest import calls
+
+    from dihresurrected.tools import registry
+
+    ch = FakeChannel(3)
+    args = '{"name": "alice", "description": "alice, says message a lot", "content": "hi"}'
+    llm = FakeLLM(calls(("memory_save", args)), text("noted"), text(""))
+    b = Brain(settings, store, llm, registry)
+    res = await b.run_turn(ch, 99, Trigger("addressed", 1002, "alice"))
+
+    assert res.text == "noted"
+    assert llm.calls[1]["messages"][-1]["content"] == "saved note 'alice'"
+    assert (settings.memory_dir / "alice.md").exists()
+    assert "memory_save" in {t["function"]["name"] for t in llm.calls[0]["tools"]}
+
+    await b.run_turn(ch, 99, Trigger("addressed", 1002, "alice"))
+    system = llm.calls[2]["messages"][0]["content"]
+    assert "# Things you remember" in system and "- alice: alice, says message a lot" in system
