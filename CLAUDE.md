@@ -50,3 +50,5 @@ phase 4 (vision captions, GIF and video frames, text/PDF files, link previews, p
 phase 5 (chatter gate on the cached prompt, engaged window, heartbeat, quiet hours, `!shutup`),
 phase 6 (per-turn usage and cache log line naming what changed in the prompt, stats command,
 persona and site seeds in `prompts/`, copied only when missing).
+Also: searchable archive of the whole channel (`discord_io/archive.py` backfills it into the
+`messages` table with an FTS5 trigram index; `search_messages` / `show_message` tools).

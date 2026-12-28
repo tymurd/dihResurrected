@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -12,6 +14,7 @@ from ..llm.client import OpenRouterClient
 from ..llm.vision import Vision
 from ..storage.db import Store
 from ..tools import registry
+from .archive import backfill
 from .history import message_text, view_from_message
 from .media import MediaReader
 
@@ -31,11 +34,15 @@ class Bot(discord.Client):
         self.brain: Brain | None = None
         self.scheduler: TurnScheduler | None = None
         self.heartbeat: Heartbeat | None = None
+        self._archive_newest: int | None = None
+        self._archive_task: asyncio.Task | None = None
         self.web_http: httpx.AsyncClient | None = None
 
     async def setup_hook(self) -> None:
         self.store = await Store.open(self.settings.db_path)
-        await self.store.prune_messages()
+        await self.store.prune_events()
+        # Read before connecting: live messages arriving later must not hide the offline gap.
+        _, self._archive_newest = await self.store.archive_bounds()
         llm = OpenRouterClient(self.settings, on_usage=self.store.log_usage)
         self.web_http = httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (compatible; dihbot/0.1)"},
@@ -60,6 +67,19 @@ class Bot(discord.Client):
 
     async def on_ready(self) -> None:
         log.info("logged in as %s, watching channel %s", self.user, self.settings.channel_id)
+        if self.settings.archive_history and self._archive_task is None:  # on_ready repeats
+            channel = self.get_channel(self.settings.channel_id) or await self.fetch_channel(
+                self.settings.channel_id
+            )
+            self._archive_task = asyncio.create_task(
+                backfill(channel, self.store, self._archive_text, self._archive_newest)
+            )
+
+    def _archive_text(self, message: discord.Message) -> str:
+        """Text worth archiving: real chat messages only, not joins, pins and the like."""
+        if message.type not in (discord.MessageType.default, discord.MessageType.reply):
+            return ""
+        return self._text(message)
 
     def names(self) -> list[str]:
         """Names that count as talking to the bot."""
@@ -164,6 +184,10 @@ class Bot(discord.Client):
         # Let a running turn finish (bounded) before the connection and database go away.
         if self.heartbeat:
             await self.heartbeat.stop()
+        if self._archive_task:
+            self._archive_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._archive_task  # finish before the database closes
         if self.scheduler:
             await self.scheduler.shutdown()
         await super().close()

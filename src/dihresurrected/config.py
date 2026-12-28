@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     heartbeat_mean_hours: float = 2.5  # average gap between random wakeups
     heartbeat_idle_minutes: float = 20  # a wakeup is skipped if someone spoke this recently
     shutup_hours: float = 2  # how long !shutup silences the bot
+    archive_history: bool = True  # copy the whole channel into state.db for search_messages
 
     history_min: int = 50  # sticky window trims back to this many messages
     history_max: int = 80  # ...once it grows past this

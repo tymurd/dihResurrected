@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
 import aiosqlite
@@ -47,6 +48,33 @@ CREATE TABLE IF NOT EXISTS kv (
 );
 """
 
+# Full-text index over message text, kept in sync with `messages` by triggers. The trigram
+# tokenizer matches any 3+ character substring, case-insensitively, in any language.
+SEARCH_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    content, content='messages', content_rowid='message_id', tokenize='trigram case_sensitive 0'
+);
+CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts (rowid, content) VALUES (new.message_id, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, content)
+    VALUES ('delete', old.message_id, old.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
+    INSERT INTO messages_fts (messages_fts, rowid, content)
+    VALUES ('delete', old.message_id, old.content);
+    INSERT INTO messages_fts (rowid, content) VALUES (new.message_id, new.content);
+END;
+"""
+
+_TERMS = re.compile(r'"([^"]+)"|(\S+)')
+
+
+def search_terms(query: str) -> list[str]:
+    """'pizza "is good" ok' -> ['pizza', 'is good', 'ok']. Quotes keep a phrase together."""
+    return [(a or b).strip() for a, b in _TERMS.findall(query or "") if (a or b).strip()]
+
 
 DISCORD_EPOCH_MS = 1420070400000
 
@@ -66,6 +94,15 @@ class Store:
     async def open(cls, path) -> "Store":
         db = await aiosqlite.connect(path)
         await db.executescript(SCHEMA)
+        async with db.execute("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'") as cur:
+            had_index = await cur.fetchone() is not None
+        await db.executescript(SEARCH_SCHEMA)
+        if not had_index:  # first start with search: index the messages stored so far
+            await db.execute("INSERT INTO messages_fts (messages_fts) VALUES ('rebuild')")
+        # SQLite's own lower() only knows ASCII; this one folds any language.
+        await db.create_function(
+            "casefold", 1, lambda t: t.casefold() if t else t, deterministic=True
+        )
         await db.commit()
         return cls(db)
 
@@ -202,12 +239,91 @@ class Store:
             rows = await cur.fetchall()
         return [MsgEvent(*r[:7], at=datetime.fromisoformat(r[7])) for r in rows]
 
-    async def prune_messages(self, days: int = 30) -> None:
-        """Forget message text and events older than `days`."""
+    async def prune_events(self, days: int = 30) -> None:
+        """Forget edit/delete events older than `days`. Message text is kept: it is the
+        searchable archive (search_messages)."""
         cutoff = datetime.now(UTC) - timedelta(days=days)
-        await self.db.execute("DELETE FROM messages WHERE message_id < ?", (snowflake_at(cutoff),))
         await self.db.execute("DELETE FROM message_events WHERE at < ?", (cutoff.isoformat(),))
         await self.db.commit()
+
+    # --- the archive: every message of the channel, searchable ---------------
+
+    async def archive_bounds(self) -> tuple[int | None, int | None]:
+        """Oldest and newest stored message ids."""
+        async with self.db.execute("SELECT MIN(message_id), MAX(message_id) FROM messages") as cur:
+            lo, hi = await cur.fetchone()
+        return lo, hi
+
+    async def archive_many(self, rows: list[tuple[int, str, str]]) -> None:
+        """Store (message_id, author, content) rows; messages already stored are kept as is."""
+        await self.db.executemany(
+            "INSERT OR IGNORE INTO messages (message_id, author, content) VALUES (?, ?, ?)", rows
+        )
+        await self.db.commit()
+
+    async def search_messages(
+        self,
+        query: str = "",
+        author: str = "",
+        after_id: int | None = None,
+        before_id: int | None = None,
+        limit: int = 10,
+    ) -> tuple[int, list[tuple[int, str, str]]]:
+        """(total matches, newest `limit` matches as (message_id, author, content)).
+
+        Every term must appear. Terms of 3+ characters use the full-text index; shorter ones
+        fall back to a plain substring check.
+        """
+        where, args = [], []
+        terms = search_terms(query)
+        long_terms = [t for t in terms if len(t) >= 3]
+        if long_terms:
+            match = " AND ".join('"' + t.replace('"', '""') + '"' for t in long_terms)
+            where.append(
+                "message_id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)"
+            )
+            args.append(match)
+        for t in terms:
+            if len(t) < 3:
+                where.append("instr(casefold(content), ?) > 0")
+                args.append(t.casefold())
+        if author.strip():
+            where.append("instr(casefold(author), ?) > 0")
+            args.append(author.strip().casefold())
+        if after_id is not None:
+            where.append("message_id >= ?")
+            args.append(after_id)
+        if before_id is not None:
+            where.append("message_id < ?")
+            args.append(before_id)
+        clause = " WHERE " + " AND ".join(where) if where else ""
+        async with self.db.execute(f"SELECT COUNT(*) FROM messages{clause}", args) as cur:
+            (total,) = await cur.fetchone()
+        async with self.db.execute(
+            f"SELECT message_id, author, content FROM messages{clause}"
+            " ORDER BY message_id DESC LIMIT ?",
+            [*args, limit],
+        ) as cur:
+            rows = await cur.fetchall()
+        return total, [tuple(r) for r in rows]
+
+    async def messages_around(
+        self, message_id: int, before: int = 3, after: int = 3
+    ) -> list[tuple[int, str, str]]:
+        """The message and its neighbors in the archive, oldest first."""
+        async with self.db.execute(
+            "SELECT message_id, author, content FROM messages WHERE message_id < ?"
+            " ORDER BY message_id DESC LIMIT ?",
+            (message_id, before),
+        ) as cur:
+            older = list(reversed(await cur.fetchall()))
+        async with self.db.execute(
+            "SELECT message_id, author, content FROM messages WHERE message_id >= ?"
+            " ORDER BY message_id LIMIT ?",
+            (message_id, after + 1),
+        ) as cur:
+            newer = await cur.fetchall()
+        return [tuple(r) for r in older + newer]
 
     # --- usage --------------------------------------------------------------
 
