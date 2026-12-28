@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import discord
 
+from ..discord_io.history import message_text, view_from_message
 from .registry import ToolContext, tool
 
 MAX_REACTIONS_PER_TURN = 3
@@ -56,3 +57,28 @@ async def stay_silent(ctx: ToolContext, reason: str = "") -> str:
     ctx.silent = True
     ctx.notes.append(f"stayed silent: {reason}" if reason else "stayed silent")
     return "ok, staying quiet"
+
+
+PIN_TEXT_CHARS = 300
+
+
+@tool
+async def pinned_messages(ctx: ToolContext, limit: int = 15) -> str:
+    """List the messages pinned in this channel, newest pin first.
+
+    Args:
+        limit: how many pins to show, 1 to 50
+    """
+    limit = max(1, min(limit, 50))
+    lines = []
+    try:
+        async for m in ctx.channel.pins(limit=limit):
+            ref = await ctx.store.ref_for(m.id)
+            text = " ".join(message_text(view_from_message(m, 0)).split())
+            if len(text) > PIN_TEXT_CHARS:
+                text = text[:PIN_TEXT_CHARS] + "…"
+            day = m.created_at.strftime("%Y-%m-%d")
+            lines.append(f"#{ref} | {day} | {m.author.display_name}: {text or '(no text)'}")
+    except discord.HTTPException as e:
+        return f"error: couldn't load pins: {e.text or e}"
+    return "\n".join(lines) if lines else "nothing is pinned"

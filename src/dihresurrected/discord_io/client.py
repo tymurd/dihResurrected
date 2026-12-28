@@ -8,9 +8,11 @@ from ..behavior.triggers import Trigger, TurnScheduler, is_addressed
 from ..brain import Brain
 from ..config import Settings
 from ..llm.client import OpenRouterClient
+from ..llm.vision import Vision
 from ..storage.db import Store
 from ..tools import registry
 from .history import message_text, view_from_message
+from .media import MediaReader
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +37,17 @@ class Bot(discord.Client):
             headers={"User-Agent": "Mozilla/5.0 (compatible; dihbot/0.1)"},
             timeout=20,
         )
-        self.brain = Brain(self.settings, self.store, llm, registry, http=self.web_http)
+        vision_llm = OpenRouterClient(
+            self.settings,
+            model=self.settings.vision_model,
+            on_usage=self.store.log_usage,
+            provider_order=[],  # not DeepSeek: let OpenRouter route the vision model
+            max_tokens=300,
+        )
+        media = MediaReader(self.store, self.web_http, Vision(vision_llm), self.settings)
+        self.brain = Brain(
+            self.settings, self.store, llm, registry, http=self.web_http, media=media
+        )
         self.scheduler = TurnScheduler(self._run_turn, self.settings.debounce_seconds)
 
     async def on_ready(self) -> None:

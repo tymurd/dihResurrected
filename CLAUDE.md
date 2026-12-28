@@ -43,4 +43,5 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 ## Status
 Full design: `docs/PLAN.md`. Build in its phase order (skeleton → talk → tools → senses → life → polish).
 Done: phase 1 (skeleton), phase 2 (mention replies, sticky transcript, agent loop, sender,
-edit/delete tracking), phase 3 (memory, persona, react/stay_silent, web_search, open_link, site).
+edit/delete tracking), phase 3 (memory, persona, react/stay_silent, web_search, open_link, site),
+phase 4 (vision captions, GIF and video frames, text/PDF files, link previews, pins).

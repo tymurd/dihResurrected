@@ -6,9 +6,12 @@ Kept separate from the Discord client so it can be driven by fakes in tests.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
+
+import discord
 
 from .behavior.triggers import Trigger
 from .config import Settings
@@ -16,6 +19,7 @@ from .discord_io.history import (
     MsgView,
     StickyWindow,
     format_reactions,
+    message_text,
     render_event,
     render_line,
     view_from_message,
@@ -39,11 +43,13 @@ class Brain:
         llm: ChatModel,
         registry: ToolRegistry,
         http: Any = None,
+        media: Any = None,
     ):
         self.settings = settings
         self.store = store
         self.registry = registry
         self.http = http
+        self.media = media  # MediaReader; None means media stay as plain labels
         self.agent = Agent(llm, registry, settings.max_agent_steps)
         self.window = StickyWindow(settings.history_min, settings.history_max)
         self.tz = ZoneInfo(settings.tz)
@@ -67,9 +73,34 @@ class Brain:
                     refs[mid] = await self.store.ref_for(mid)
         return refs
 
-    async def update_transcript(self, views: list[MsgView]) -> str:
+    async def pinned_text(self, v: MsgView, by_id: dict[int, MsgView], channel: Any) -> str | None:
+        """What a pinned message said: from this fetch, the store, or Discord, in that order."""
+        if v.pinned_id in by_id:
+            return message_text(by_id[v.pinned_id])
+        text = await self.store.message_text(v.pinned_id)
+        if text is not None or channel is None:
+            return text
+        try:
+            m = await channel.fetch_message(v.pinned_id)
+        except discord.HTTPException:  # deleted or no access: the pin line just won't quote it
+            return None
+        return message_text(view_from_message(m, 0))
+
+    async def prepare(self, fresh: list[MsgView], views: list[MsgView], channel: Any):
+        """Fill in what a line needs before it is frozen: media text and pinned text."""
+        if self.media is not None:
+            fresh = await self.media.describe_views(fresh)
+        by_id = {v.id: v for v in views}
+        out = []
+        for v in fresh:
+            if v.kind == "pin" and v.pinned_id:
+                v = replace(v, pinned_text=await self.pinned_text(v, by_id, channel))
+            out.append(v)
+        return out
+
+    async def update_transcript(self, views: list[MsgView], channel: Any = None) -> str:
         first_fill = not self.window.lines
-        fresh = self.window.new_items(views)
+        fresh = await self.prepare(self.window.new_items(views), views, channel)
         refs = await self.refs_for(fresh)
 
         events = await self.store.events_since(self.last_event_id)
@@ -115,7 +146,7 @@ class Brain:
 
     async def run_turn(self, channel: Any, self_id: int, trigger: Trigger) -> AgentResult:
         views = await self.fetch_views(channel, self_id)
-        transcript = await self.update_transcript(views)
+        transcript = await self.update_transcript(views, channel)
         system, persona, memories = self.read_prompt_files()
         parts = PromptParts(
             system=system,

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     debounce_seconds: float = 3.0
     reaction_lines: int = 5  # only the last N transcript lines show reactions
     max_reply_tokens: int = 1024
+    max_media_per_turn: int = 8  # vision-model calls per turn; extra media stay unlabeled
+    file_inline_chars: int = 3000  # text/pdf attachments are cut to this in the transcript
 
     @property
     def memory_dir(self) -> Path:

@@ -9,12 +9,95 @@ time, only for the last few lines.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import discord
+
+
+@dataclass(frozen=True)
+class Media:
+    """Something attached to a message that media.py may turn into text.
+
+    kind: attachment (uploaded file), sticker, embed_image (an image or gif link preview),
+    link (a link preview with only a title).
+    """
+
+    kind: str
+    name: str
+    url: str = ""
+    content_type: str = ""
+    size: int = 0
+    hint: str = ""  # extra context for the vision model, e.g. "cat dance" from a tenor link
+
+    def label(self) -> str:
+        """Short placeholder used before (or instead of) a real description."""
+        if self.kind == "sticker":
+            return f"sticker: {self.name}"
+        if self.kind == "embed_image":
+            return f"gif: {self.hint or self.name}" if self.name == "gif" else "image: link"
+        if self.kind == "link":
+            return f"link: {self.name}"
+        kind = media_kind(self.content_type, self.name)
+        return f"{kind}: {self.name}"
+
+
+TEXT_EXTENSIONS = {
+    "txt", "md", "py", "js", "ts", "json", "yaml", "yml", "toml", "ini", "cfg", "csv", "log",
+    "html", "css", "c", "h", "cpp", "rs", "go", "java", "kt", "sh", "sql", "xml", "lua", "rb",
+}  # fmt: skip
+
+
+def media_kind(content_type: str, filename: str) -> str:
+    """image | pdf | text | video | audio | file, from the content type or the extension."""
+    ct = (content_type or "").split(";")[0].lower()
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ct.startswith("image/") or ext in {"png", "jpg", "jpeg", "gif", "webp"}:
+        return "image"
+    if ct == "application/pdf" or ext == "pdf":
+        return "pdf"
+    if ct.startswith("text/") or ct in {"application/json", "application/xml"}:
+        return "text"
+    if ext in TEXT_EXTENSIONS:
+        return "text"
+    if ct.startswith("video/"):
+        return "video"
+    if ct.startswith("audio/"):
+        return "audio"
+    return "file"
+
+
+def gif_hint(url: str) -> str:
+    """'https://tenor.com/view/cat-dance-gif-12345' -> 'cat dance'."""
+    slug = urlsplit(url or "").path.rstrip("/").rsplit("/", 1)[-1]
+    slug = re.sub(r"(-gif)?-[0-9A-Za-z]*\d[0-9A-Za-z]*$", "", slug)
+    return slug.replace("-", " ").strip()
+
+
+def media_from_message(m: discord.Message) -> tuple[Media, ...]:
+    items = [
+        Media("attachment", a.filename, a.url, a.content_type or "", a.size) for a in m.attachments
+    ]
+    for s in m.stickers:
+        ct = {"png": "image/png", "apng": "image/png", "gif": "image/gif"}.get(s.format.name, "")
+        items.append(Media("sticker", s.name, s.url if ct else "", ct))
+    for e in m.embeds:
+        if e.type in ("image", "gifv"):
+            name = "gif" if e.type == "gifv" or (e.url or "").endswith(".gif") else "image"
+            hint = gif_hint(e.url) if name == "gif" else ""
+            if e.type == "gifv" and e.video.proxy_url:
+                # tenor/giphy: Discord gives a silent mp4, so we can watch the real motion
+                items.append(Media("embed_image", name, e.video.proxy_url, "video/mp4", 0, hint))
+            else:
+                thumb = e.thumbnail.proxy_url or e.image.proxy_url or ""
+                items.append(Media("embed_image", name, thumb, "", 0, hint))
+        elif e.title:
+            items.append(Media("link", " ".join(e.title.split())[:150]))
+    return tuple(items)
 
 
 @dataclass(frozen=True)
@@ -29,8 +112,10 @@ class MsgView:
     kind: str = "default"  # default | pin | join | other
     reply_to_id: int | None = None
     pinned_id: int | None = None
-    attachments: tuple[str, ...] = ()
+    attachments: tuple[str, ...] = ()  # labels like "image: cat.png"; media.py fills in real text
     reactions: tuple[tuple[str, int], ...] = ()
+    media: tuple[Media, ...] = ()  # what the attachment labels came from
+    pinned_text: str | None = None  # for pins: what the pinned message said
 
     def referenced_ids(self) -> list[int]:
         return [i for i in (self.id, self.reply_to_id, self.pinned_id) if i is not None]
@@ -47,10 +132,7 @@ def view_from_message(m: discord.Message, self_id: int) -> MsgView:
         kind = "other"
 
     ref_id = m.reference.message_id if m.reference else None
-    attachments = tuple(
-        f"{'image' if (a.content_type or '').startswith('image/') else 'file'}: {a.filename}"
-        for a in m.attachments
-    ) + tuple(f"sticker: {s.name}" for s in m.stickers)
+    media = media_from_message(m) if kind == "default" else ()
     reactions = tuple((str(r.emoji), r.count) for r in m.reactions)
 
     return MsgView(
@@ -62,8 +144,9 @@ def view_from_message(m: discord.Message, self_id: int) -> MsgView:
         kind=kind,
         reply_to_id=ref_id if kind == "default" else None,
         pinned_id=ref_id if kind == "pin" else None,
-        attachments=attachments,
+        attachments=tuple(x.label() for x in media),
         reactions=reactions,
+        media=media,
     )
 
 
@@ -112,7 +195,8 @@ def render_line(v: MsgView, refs: dict[int, str], tz: ZoneInfo) -> str:
 
     if v.kind == "pin":
         target = f"#{refs[v.pinned_id]}" if v.pinned_id else "a message"
-        return f"[#{ref} | {ts}] * {v.author} pinned {target}"
+        said = f": {_quote(v.pinned_text)}" if v.pinned_text else ""
+        return f"[#{ref} | {ts}] * {v.author} pinned {target}{said}"
     if v.kind == "join":
         return f"[#{ref} | {ts}] * {v.author} joined the server"
     if v.kind == "other":

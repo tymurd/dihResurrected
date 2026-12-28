@@ -58,7 +58,10 @@ class OpenRouterClient:
         settings: Settings,
         model: str | None = None,
         on_usage: UsageHook | None = None,
+        provider_order: list[str] | None = None,
+        max_tokens: int | None = None,
     ):
+        """provider_order: None uses settings.provider_order; [] lets OpenRouter pick."""
         self._client = AsyncOpenAI(
             base_url=settings.openrouter_base_url,
             api_key=settings.openrouter_api_key,
@@ -66,8 +69,8 @@ class OpenRouterClient:
             timeout=120,
         )
         self.model = model or settings.chat_model
-        self.provider_order = settings.provider_order
-        self.max_tokens = settings.max_reply_tokens
+        self.provider_order = settings.provider_order if provider_order is None else provider_order
+        self.max_tokens = max_tokens or settings.max_reply_tokens
         self._on_usage = on_usage
 
     async def chat(
@@ -80,12 +83,14 @@ class OpenRouterClient:
             "model": self.model,
             "messages": messages,
             "max_tokens": self.max_tokens,
-            # Pin the provider so DeepSeek's automatic prefix cache is actually reused.
-            "extra_body": {
-                "provider": {"order": self.provider_order, "allow_fallbacks": True},
-                "usage": {"include": True},
-            },
+            "extra_body": {"usage": {"include": True}},
         }
+        if self.provider_order:
+            # Pin the provider so DeepSeek's automatic prefix cache is actually reused.
+            kwargs["extra_body"]["provider"] = {
+                "order": self.provider_order,
+                "allow_fallbacks": True,
+            }
         if tools:
             kwargs["tools"] = tools
             if tool_choice:

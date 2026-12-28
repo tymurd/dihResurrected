@@ -101,6 +101,26 @@ class Store:
             row = await cur.fetchone()
         return row[0] if row else None
 
+    # --- vision captions ---------------------------------------------------
+
+    async def caption_get(self, key: str) -> str | None:
+        async with self.db.execute(
+            "SELECT caption FROM vision_cache WHERE sha256 = ?", (key,)
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else None
+
+    async def caption_set(self, key: str, caption: str) -> None:
+        await self.db.execute(
+            "INSERT OR REPLACE INTO vision_cache (sha256, caption) VALUES (?, ?)", (key, caption)
+        )
+        await self.db.commit()
+
+    async def message_text(self, message_id: int) -> str | None:
+        """The stored text of a message, if the bot saw it arrive."""
+        row = await self._stored(message_id)
+        return row[1] if row else None
+
     # --- message text, edits and deletions --------------------------------
 
     async def remember_message(self, message_id: int, author: str, content: str) -> None:
