@@ -57,6 +57,16 @@ class ChatResult:
     content: str | None
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: Usage | None = None
+    finish_reason: str | None = None  # "length" means it hit max_tokens
+
+    @property
+    def cut_off_empty(self) -> bool:
+        """Hit the token limit before writing anything: reasoning used it all up."""
+        return (
+            self.finish_reason == "length"
+            and not self.tool_calls
+            and not (self.content or "").strip()
+        )
 
     def assistant_message(self) -> dict[str, Any]:
         """The message to append to the conversation so the next call sees this turn."""
@@ -79,7 +89,24 @@ class ChatModel(Protocol):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = None,
+        reasoning: str | None = None,
     ) -> ChatResult: ...
+
+
+def reasoning_body(effort: str | None) -> dict[str, Any] | None:
+    """OpenRouter's `reasoning` field: off -> disabled, low/medium/high -> effort, '' -> unset.
+
+    Reasoning models think before answering, and those hidden tokens count against
+    max_tokens: too much thinking and the answer comes back empty.
+    """
+    effort = (effort or "").strip().lower()
+    if not effort or effort == "default":
+        return None
+    if effort == "off":
+        return {"enabled": False}
+    if effort in ("minimal", "low", "medium", "high"):
+        return {"effort": effort}
+    raise ValueError(f"unknown reasoning setting {effort!r}: use off, low, medium or high")
 
 
 class OpenRouterClient:
@@ -90,8 +117,10 @@ class OpenRouterClient:
         on_usage: UsageHook | None = None,
         provider_order: list[str] | None = None,
         max_tokens: int | None = None,
+        reasoning: str | None = None,
     ):
-        """provider_order: None uses settings.provider_order; [] lets OpenRouter pick."""
+        """provider_order: None uses settings.provider_order; [] lets OpenRouter pick.
+        reasoning: the default effort for this client's calls (see reasoning_body)."""
         self._client = AsyncOpenAI(
             base_url=settings.openrouter_base_url,
             api_key=settings.openrouter_api_key,
@@ -101,6 +130,8 @@ class OpenRouterClient:
         self.model = model or settings.chat_model
         self.provider_order = settings.provider_order if provider_order is None else provider_order
         self.max_tokens = max_tokens or settings.max_reply_tokens
+        self.reasoning = reasoning
+        reasoning_body(reasoning)  # fail at startup on a typo, not on the first message
         self._on_usage = on_usage
 
     async def chat(
@@ -108,7 +139,9 @@ class OpenRouterClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str | None = None,
+        reasoning: str | None = None,
     ) -> ChatResult:
+        """reasoning overrides this client's default effort for one call."""
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -121,6 +154,9 @@ class OpenRouterClient:
                 "order": self.provider_order,
                 "allow_fallbacks": True,
             }
+        body = reasoning_body(reasoning if reasoning is not None else self.reasoning)
+        if body is not None:
+            kwargs["extra_body"]["reasoning"] = body
         if tools:
             kwargs["tools"] = tools
             if tool_choice:
@@ -132,13 +168,26 @@ class OpenRouterClient:
         if not resp.choices:  # some provider errors arrive as a 200 with no choices
             log.error("llm %s returned no choices: %s", self.model, getattr(resp, "error", ""))
             return ChatResult(content=None, usage=usage)
-        msg = resp.choices[0].message
+        choice = resp.choices[0]
+        msg = choice.message
         calls = [
             ToolCall(id=c.id, name=c.function.name, arguments=c.function.arguments or "{}")
             for c in (msg.tool_calls or [])
             if c.type == "function"
         ]
-        return ChatResult(content=msg.content, tool_calls=calls, usage=usage)
+        result = ChatResult(
+            content=msg.content,
+            tool_calls=calls,
+            usage=usage,
+            finish_reason=getattr(choice, "finish_reason", None),
+        )
+        if result.cut_off_empty:
+            log.warning(
+                "llm %s used all %d tokens before answering (reasoning?)",
+                self.model,
+                self.max_tokens,
+            )
+        return result
 
     async def _record_usage(self, resp: Any) -> Usage | None:
         usage = resp.usage

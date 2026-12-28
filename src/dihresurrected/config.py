@@ -38,7 +38,12 @@ class Settings(BaseSettings):
     max_wait_seconds: float = 20.0  # ...or this long after it started, whichever is first
     turn_timeout_seconds: float = 300  # a turn running longer than this is stopped
     reaction_lines: int = 5  # only the last N transcript lines show reactions
-    max_reply_tokens: int = 1024
+    max_reply_tokens: int = 8192  # includes hidden reasoning tokens on reasoning models
+    # Reasoning effort (off, low, medium, high, or empty for the model's default).
+    # Thinking counts against max tokens and costs money; the gate answers one word.
+    chat_reasoning: str = ""
+    gate_reasoning: str = "off"
+    vision_reasoning: str = "off"
     max_media_per_turn: int = 8  # vision-model calls per turn; extra media stay unlabeled
     file_inline_chars: int = 3000  # text/pdf attachments are cut to this in the transcript
 

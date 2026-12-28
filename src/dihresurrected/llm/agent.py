@@ -16,6 +16,7 @@ log = logging.getLogger(__name__)
 _ECHOED_PREFIX = re.compile(r"^\s*\[#?[0-9a-f]{2,}\s*\|[^\]]*\]\s*")
 
 FINAL_NUDGE = "(Out of tool steps. Write your chat message now, or nothing to stay quiet.)"
+CUT_OFF_NUDGE = "(You ran out of room thinking. Write your chat message now, short.)"
 
 
 @dataclass
@@ -50,6 +51,12 @@ class Agent:
         for step in range(1, self.max_steps + 1):
             res = await self.llm.chat(convo, tools=tools)
             usage.add(res.usage)
+            if res.cut_off_empty and not spoken:
+                # The thinking ate the whole token budget: ask once more, no thinking, no tools.
+                convo.append({"role": "user", "content": CUT_OFF_NUDGE})
+                res = await self.llm.chat(convo, tools=tools, tool_choice="none", reasoning="off")
+                usage.add(res.usage)
+                return self._finish(res.content, ctx, step + 1, usage)
             if not res.tool_calls:
                 return self._finish(res.content or spoken, ctx, step, usage)
 

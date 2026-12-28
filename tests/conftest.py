@@ -28,9 +28,14 @@ class FakeLLM:
         self.results = list(results)
         self.calls: list[dict] = []
 
-    async def chat(self, messages, tools=None, tool_choice=None):
+    async def chat(self, messages, tools=None, tool_choice=None, reasoning=None):
         self.calls.append(
-            {"messages": [dict(m) for m in messages], "tools": tools, "tool_choice": tool_choice}
+            {
+                "messages": [dict(m) for m in messages],
+                "tools": tools,
+                "tool_choice": tool_choice,
+                "reasoning": reasoning,
+            }
         )
         return self.results.pop(0)
 

@@ -295,3 +295,10 @@ async def test_shutup_and_wake(settings, store):
     assert reactions == ["🤐", "👍"]
     await store.kv_set("muted_until", (datetime.now(UTC) - timedelta(minutes=1)).isoformat())
     assert not await bot.muted()  # expired
+
+
+async def test_gate_asks_for_no_reasoning(settings, store):
+    llm = FakeLLM(text("none"))
+    b = brain(settings, store, llm, rng=Rng(value=0.01))
+    await b.run_turn(Channel(chat()), 99, Trigger("chatter", 1004, "alice"))
+    assert llm.calls[0]["reasoning"] == settings.gate_reasoning == "off"

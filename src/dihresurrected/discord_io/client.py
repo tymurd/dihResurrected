@@ -43,7 +43,9 @@ class Bot(discord.Client):
         await self.store.prune_events()
         # Read before connecting: live messages arriving later must not hide the offline gap.
         self._archive_newest = await catchup_start(self.store)
-        llm = OpenRouterClient(self.settings, on_usage=self.store.log_usage)
+        llm = OpenRouterClient(
+            self.settings, on_usage=self.store.log_usage, reasoning=self.settings.chat_reasoning
+        )
         self.web_http = httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (compatible; dihbot/0.1)"},
             timeout=20,
@@ -55,6 +57,7 @@ class Bot(discord.Client):
             on_usage=self.store.log_usage,
             provider_order=[],  # not DeepSeek: let OpenRouter route the vision model
             max_tokens=300,
+            reasoning=self.settings.vision_reasoning,
         )
         media = MediaReader(self.store, self.web_http, Vision(vision_llm), self.settings)
         self.brain = Brain(

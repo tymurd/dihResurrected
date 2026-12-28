@@ -200,7 +200,10 @@ class Brain:
         messages = build_messages(replace(parts, tail=GATE_TAIL))
         try:
             res = await self.llm.chat(
-                messages, tools=self.registry.schemas() or None, tool_choice="none"
+                messages,
+                tools=self.registry.schemas() or None,
+                tool_choice="none",
+                reasoning=self.settings.gate_reasoning,
             )
         except Exception:  # a failed gate just means: don't jump in
             log.exception("gate call failed")
