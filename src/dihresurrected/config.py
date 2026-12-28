@@ -14,7 +14,6 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     chat_model: str = "deepseek/deepseek-v3.2"
     vision_model: str = "google/gemini-2.5-flash"
-    gate_model: str = "deepseek/deepseek-v3.2"
     provider_order: list[str] = ["DeepSeek"]
 
     searxng_url: str = "http://localhost:8888"  # compose overrides this in the container
@@ -22,12 +21,20 @@ class Settings(BaseSettings):
     prompts_dir: Path = Path("prompts")
 
     tz: str = "UTC"
-    quiet_hours: str = "2-9"  # local hours [start, end) with no unprompted activity
+    quiet_hours: str = "0:00-8:30"  # local [start, end) with no unprompted activity
+
+    # autonomy (phase 5)
+    engaged_minutes: float = 10  # after the bot speaks, every burst goes to the gate
+    gate_chance: float = 0.15  # outside that, the chance a burst goes to the gate at all
+    heartbeat_mean_hours: float = 2.5  # average gap between random wakeups
+    heartbeat_idle_minutes: float = 20  # a wakeup is skipped if someone spoke this recently
+    shutup_hours: float = 2  # how long !shutup silences the bot
 
     history_min: int = 50  # sticky window trims back to this many messages
     history_max: int = 80  # ...once it grows past this
     max_agent_steps: int = 6
-    debounce_seconds: float = 3.0
+    debounce_seconds: float = 5.0  # a burst ends after this long without a new message
+    max_wait_seconds: float = 20.0  # ...or this long after it started, whichever is first
     reaction_lines: int = 5  # only the last N transcript lines show reactions
     max_reply_tokens: int = 1024
     max_media_per_turn: int = 8  # vision-model calls per turn; extra media stay unlabeled

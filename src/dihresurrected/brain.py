@@ -1,18 +1,27 @@
 """One turn: read the channel, build the prompt, run the agent, send the reply.
 
 Kept separate from the Discord client so it can be driven by fakes in tests.
+
+Unprompted turns are filtered first:
+  chatter    skipped in quiet hours; outside the engaged window (engaged_minutes after the
+             bot last spoke) it also needs a gate_chance roll. Then the gate (one cheap call
+             on the same cached prompt) answers reply / react / none.
+  heartbeat  skipped if someone spoke in the last heartbeat_idle_minutes.
 """
 
 from __future__ import annotations
 
 import logging
+import random
+import re
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import discord
 
+from .behavior.heartbeat import in_quiet_hours, parse_quiet_hours
 from .behavior.triggers import Trigger
 from .config import Settings
 from .discord_io.history import (
@@ -34,6 +43,16 @@ from .tools.registry import ToolContext, ToolRegistry
 
 log = logging.getLogger(__name__)
 
+GATE_TAIL = (
+    "Nobody is talking to you right now; this is the group chatting. Would you, as your "
+    "persona, jump in at this exact moment? Real people mostly just read along. Jump in only if "
+    "you have something worth saying, someone said something you'd really react to, or the "
+    "conversation is about you or includes you.\n"
+    "Answer with one word: reply (write a message), react (an emoji reaction is enough), or "
+    "none."
+)
+SKIPPED = AgentResult("", True, 0)
+
 
 class Brain:
     def __init__(
@@ -44,6 +63,7 @@ class Brain:
         registry: ToolRegistry,
         http: Any = None,
         media: Any = None,
+        rng: random.Random | None = None,
     ):
         self.settings = settings
         self.store = store
@@ -54,6 +74,9 @@ class Brain:
         self.window = StickyWindow(settings.history_min, settings.history_max)
         self.tz = ZoneInfo(settings.tz)
         self.last_event_id = 0  # newest edit/delete event already in the window
+        self.llm = llm
+        self.rng = rng or random.Random()
+        self.quiet = parse_quiet_hours(settings.quiet_hours)
 
     # --- context --------------------------------------------------------------
 
@@ -130,31 +153,87 @@ class Brain:
         persona = self.settings.persona_path.read_text()
         return system, persona, memory_index(self.settings.memory_dir)
 
-    async def tail(self, trigger: Trigger) -> str:
-        now = datetime.now(self.tz).strftime("%a %Y-%m-%d %H:%M")
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+    async def tail(self, trigger: Trigger, views: list[MsgView] | None = None) -> str:
+        now = self.now().astimezone(self.tz).strftime("%a %Y-%m-%d %H:%M")
         lines = [f"Now: {now} ({self.settings.tz})."]
         if trigger.reason == "addressed" and trigger.message_id:
             ref = await self.store.ref_for(trigger.message_id)
             lines.append(f"{trigger.author} is talking to you (#{ref}).")
+        elif trigger.reason == "reply":
+            lines.append("Nobody addressed you, but you decided to jump into the conversation.")
+        elif trigger.reason == "react":
+            lines.append(
+                "Nobody addressed you, but something deserves a reaction: use the react tool. "
+                "Write a message only if you really have something to say."
+            )
+        elif trigger.reason == "heartbeat":
+            last = views[-1].created_at if views else None
+            since = f" since {last.astimezone(self.tz):%a %H:%M}" if last else ""
+            lines.append(
+                f"The chat has been quiet{since} and you have some free time. You could start "
+                "a conversation, react to an older message, work on your website or your "
+                "memory, or do nothing. Don't post just to fill the silence."
+            )
         lines.append(
             "Stay in character: your persona's voice, opinions and quirks come first. "
             "Write your next chat message, or nothing at all to stay quiet."
         )
         return "\n".join(lines)
 
+    # --- deciding whether to act ------------------------------------------------
+
+    def engaged(self, views: list[MsgView]) -> bool:
+        """Did the bot speak in the last engaged_minutes?"""
+        cutoff = self.now() - timedelta(minutes=self.settings.engaged_minutes)
+        return any(v.is_self and v.created_at >= cutoff for v in views)
+
+    async def gate(self, parts: PromptParts) -> str:
+        """reply | react | none. Same prompt prefix as a turn, so it is mostly cached."""
+        messages = build_messages(replace(parts, tail=GATE_TAIL))
+        try:
+            res = await self.llm.chat(
+                messages, tools=self.registry.schemas() or None, tool_choice="none"
+            )
+        except Exception:  # a failed gate just means: don't jump in
+            log.exception("gate call failed")
+            return "none"
+        m = re.search(r"\b(reply|react|none)\b", (res.content or "").lower())
+        return m.group(1) if m else "none"
+
     # --- turn -----------------------------------------------------------------
 
     async def run_turn(self, channel: Any, self_id: int, trigger: Trigger) -> AgentResult:
+        unprompted = trigger.reason in ("chatter", "heartbeat")
+        if unprompted and in_quiet_hours(self.now().astimezone(self.tz), self.quiet):
+            return SKIPPED
         views = await self.fetch_views(channel, self_id)
+
+        if trigger.reason == "chatter":
+            engaged = self.engaged(views)
+            if not engaged and self.rng.random() >= self.settings.gate_chance:
+                log.info("chatter: not engaged, no roll")
+                return SKIPPED
+        if trigger.reason == "heartbeat" and views:
+            idle = self.now() - views[-1].created_at
+            if idle < timedelta(minutes=self.settings.heartbeat_idle_minutes):
+                log.info("heartbeat: chat is active, skipping")
+                return SKIPPED
+
         transcript = await self.update_transcript(views, channel)
         system, persona, memories = self.read_prompt_files()
         parts = PromptParts(
-            system=system,
-            persona=persona,
-            memory_index=memories,
-            transcript=transcript,
-            tail=await self.tail(trigger),
+            system=system, persona=persona, memory_index=memories, transcript=transcript, tail=""
         )
+        if trigger.reason == "chatter":
+            decision = await self.gate(parts)
+            log.info("gate (engaged=%s) -> %s", engaged, decision)
+            if decision == "none":
+                return SKIPPED
+            trigger = replace(trigger, reason=decision)
+        parts = replace(parts, tail=await self.tail(trigger, views))
         ctx = ToolContext(settings=self.settings, store=self.store, channel=channel, http=self.http)
         result = await self.agent.run(build_messages(parts), ctx)
         log.info(

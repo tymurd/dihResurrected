@@ -1,9 +1,10 @@
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import discord
 import httpx
 
+from ..behavior.heartbeat import Heartbeat
 from ..behavior.triggers import Trigger, TurnScheduler, is_addressed
 from ..brain import Brain
 from ..config import Settings
@@ -16,6 +17,8 @@ from .media import MediaReader
 
 log = logging.getLogger(__name__)
 
+MUTE_KEY = "muted_until"
+
 
 class Bot(discord.Client):
     def __init__(self, settings: Settings):
@@ -27,6 +30,7 @@ class Bot(discord.Client):
         self.store: Store | None = None
         self.brain: Brain | None = None
         self.scheduler: TurnScheduler | None = None
+        self.heartbeat: Heartbeat | None = None
         self.web_http: httpx.AsyncClient | None = None
 
     async def setup_hook(self) -> None:
@@ -48,7 +52,11 @@ class Bot(discord.Client):
         self.brain = Brain(
             self.settings, self.store, llm, registry, http=self.web_http, media=media
         )
-        self.scheduler = TurnScheduler(self._run_turn, self.settings.debounce_seconds)
+        self.scheduler = TurnScheduler(
+            self._run_turn, self.settings.debounce_seconds, self.settings.max_wait_seconds
+        )
+        self.heartbeat = Heartbeat(self.settings, self.store, self.scheduler.request)
+        self.heartbeat.start()
 
     async def on_ready(self) -> None:
         log.info("logged in as %s, watching channel %s", self.user, self.settings.channel_id)
@@ -77,8 +85,41 @@ class Bot(discord.Client):
         )
         if message.author.id == self.user.id or message.author.bot:
             return
+        if await self._admin_command(message):
+            return
+        author = message.author.display_name
         if is_addressed(message, self.user, self.names()):
-            self.scheduler.request(Trigger("addressed", message.id, message.author.display_name))
+            self.scheduler.request(Trigger("addressed", message.id, author))
+        else:
+            self.scheduler.request(Trigger("chatter", message.id, author))
+
+    # --- !shutup / !wake --------------------------------------------------------
+
+    async def _admin_command(self, message: discord.Message) -> bool:
+        """Handle !shutup and !wake from the admin. True if the message was one of them."""
+        command = (message.content or "").strip().lower()
+        if command not in ("!shutup", "!wake"):
+            return False
+        if message.author.id != self.settings.admin_user_id:
+            return False  # anyone else typing it is just chat
+        if command == "!shutup":
+            until = datetime.now(UTC) + timedelta(hours=self.settings.shutup_hours)
+            await self.store.kv_set(MUTE_KEY, until.isoformat())
+            log.info("muted until %s", until.isoformat())
+            emoji = "🤐"
+        else:
+            await self.store.kv_set(MUTE_KEY, "")
+            log.info("unmuted")
+            emoji = "👍"
+        try:
+            await message.add_reaction(emoji)
+        except discord.HTTPException:
+            log.warning("could not react to admin command")
+        return True
+
+    async def muted(self) -> bool:
+        until = await self.store.kv_get(MUTE_KEY)
+        return bool(until) and datetime.fromisoformat(until) > datetime.now(UTC)
 
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
         if payload.channel_id != self.settings.channel_id:
@@ -111,6 +152,9 @@ class Bot(discord.Client):
         log.info("message %s deleted", message_id)
 
     async def _run_turn(self, trigger: Trigger) -> None:
+        if await self.muted():  # checked when the turn starts, so !shutup also stops queued ones
+            log.info("muted, skipping %s turn", trigger.reason)
+            return
         channel = self.get_channel(self.settings.channel_id) or await self.fetch_channel(
             self.settings.channel_id
         )
@@ -118,6 +162,8 @@ class Bot(discord.Client):
 
     async def close(self) -> None:
         # Let a running turn finish (bounded) before the connection and database go away.
+        if self.heartbeat:
+            await self.heartbeat.stop()
         if self.scheduler:
             await self.scheduler.shutdown()
         await super().close()

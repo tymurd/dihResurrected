@@ -18,7 +18,7 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 - `src/dihresurrected/discord_io/` Discord events, history rendering, media to text, sending
 - `llm/` OpenRouter client, prompt assembly, vision captioning, agent tool loop
 - `tools/` one module per tool group, registered via `@tool` in `tools/registry.py`
-- `behavior/` when to act: triggers, engagement gate, heartbeat
+- `behavior/` when to act: triggers (debounce, priority), heartbeat. The gate itself is in `brain.py`
 - `prompts/system.md` fixed rules (the model must NOT be able to edit it)
 - `data/` runtime volume: persona.md, memory/, site/, state.db (gitignored)
 
@@ -44,4 +44,5 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 Full design: `docs/PLAN.md`. Build in its phase order (skeleton → talk → tools → senses → life → polish).
 Done: phase 1 (skeleton), phase 2 (mention replies, sticky transcript, agent loop, sender,
 edit/delete tracking), phase 3 (memory, persona, react/stay_silent, web_search, open_link, site),
-phase 4 (vision captions, GIF and video frames, text/PDF files, link previews, pins).
+phase 4 (vision captions, GIF and video frames, text/PDF files, link previews, pins),
+phase 5 (chatter gate on the cached prompt, engaged window, heartbeat, quiet hours, `!shutup`).
