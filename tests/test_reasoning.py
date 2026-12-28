@@ -81,3 +81,28 @@ async def test_agent_still_silent_if_the_retry_is_empty(ctx):
     llm = FakeLLM(cut_off(), text(""))
     res = await Agent(llm, ToolRegistry()).run([{"role": "user", "content": "hi"}], ctx)
     assert res.silent and len(llm.calls) == 2  # one retry only, no loop
+
+
+async def test_client_drops_a_refused_reasoning_setting(settings):
+    import httpx
+    from openai import BadRequestError
+
+    client = OpenRouterClient(settings, reasoning="off")
+    sent = []
+
+    async def create(**kw):
+        sent.append(dict(kw["extra_body"]))
+        if "reasoning" in kw["extra_body"]:
+            resp = httpx.Response(400, request=httpx.Request("POST", "http://x"))
+            raise BadRequestError(
+                "Reasoning is mandatory for this endpoint and cannot be disabled.",
+                response=resp,
+                body=None,
+            )
+        msg = NS(content="a cat", tool_calls=None)
+        return NS(usage=None, choices=[NS(message=msg, finish_reason="stop")])
+
+    client._client = NS(chat=NS(completions=NS(create=create)))
+    res = await client.chat([{"role": "user", "content": "x"}])
+    assert res.content == "a cat"
+    assert "reasoning" in sent[0] and "reasoning" not in sent[1]

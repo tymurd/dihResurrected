@@ -56,7 +56,7 @@ class Bot(discord.Client):
             model=self.settings.vision_model,
             on_usage=self.store.log_usage,
             provider_order=[],  # not DeepSeek: let OpenRouter route the vision model
-            max_tokens=300,
+            max_tokens=1000,  # room for the model's thinking plus the caption
             reasoning=self.settings.vision_reasoning,
         )
         media = MediaReader(self.store, self.web_http, Vision(vision_llm), self.settings)

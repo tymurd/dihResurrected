@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError
 
 from ..config import Settings
 
@@ -162,7 +162,20 @@ class OpenRouterClient:
             if tool_choice:
                 kwargs["tool_choice"] = tool_choice
 
-        resp = await self._client.chat.completions.create(**kwargs)
+        try:
+            resp = await self._client.chat.completions.create(**kwargs)
+        except BadRequestError as e:
+            # Some models refuse a reasoning setting ("Reasoning is mandatory ... cannot be
+            # disabled"). Retry once with the model's own default instead of failing every call.
+            if "reasoning" not in kwargs["extra_body"] or "reasoning" not in str(e).lower():
+                raise
+            log.warning(
+                "llm %s rejected reasoning=%s, retrying with its default: %s",
+                self.model,
+                kwargs["extra_body"].pop("reasoning"),
+                e,
+            )
+            resp = await self._client.chat.completions.create(**kwargs)
         usage = await self._record_usage(resp)
 
         if not resp.choices:  # some provider errors arrive as a 200 with no choices

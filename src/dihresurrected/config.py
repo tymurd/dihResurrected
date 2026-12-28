@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     history_min: int = 50  # sticky window trims back to this many messages
     history_max: int = 80  # ...once it grows past this
     max_agent_steps: int = 6
-    debounce_seconds: float = 5.0  # a burst ends after this long without a new message
+    debounce_seconds: float = 10.0  # a burst ends after this long without a new message
     max_wait_seconds: float = 20.0  # ...or this long after it started, whichever is first
     turn_timeout_seconds: float = 300  # a turn running longer than this is stopped
     reaction_lines: int = 5  # only the last N transcript lines show reactions
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     # Thinking counts against max tokens and costs money; the gate answers one word.
     chat_reasoning: str = ""
     gate_reasoning: str = "off"
-    vision_reasoning: str = "off"
+    vision_reasoning: str = "low"  # glm-5.3-flash refuses "off"
     max_media_per_turn: int = 8  # vision-model calls per turn; extra media stay unlabeled
     file_inline_chars: int = 3000  # text/pdf attachments are cut to this in the transcript
 
