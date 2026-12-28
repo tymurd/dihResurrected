@@ -60,6 +60,60 @@ def _json_type(annotation: Any) -> dict[str, Any]:
     raise TypeError(f"unsupported tool parameter type: {annotation!r}")
 
 
+_TRUE = {"true", "yes", "1"}
+_FALSE = {"false", "no", "0"}
+
+
+def coerce(value: Any, prop: dict[str, Any]) -> Any:
+    """Fit a model-supplied JSON value to the parameter's JSON type. Raises ValueError.
+
+    Models often quote things: "false", "10". Python would take the string "false" as true,
+    so every value is checked and converted here before the tool runs.
+    """
+    kind = prop.get("type")
+    if value is None:
+        return None
+    if kind == "boolean":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str) and value.strip().lower() in _TRUE | _FALSE:
+            return value.strip().lower() in _TRUE
+        raise ValueError("expected true or false")
+    if kind == "integer":
+        if isinstance(value, bool):
+            raise ValueError("expected a whole number")
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        if isinstance(value, str):
+            try:
+                return int(value.strip())
+            except ValueError:
+                pass
+        raise ValueError("expected a whole number")
+    if kind == "number":
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise ValueError("expected a number") from None
+    if kind == "string":
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return str(value)
+        raise ValueError("expected text")
+    if kind == "array":
+        if not isinstance(value, list):
+            raise ValueError("expected a list")
+        return [coerce(v, prop.get("items", {})) for v in value]
+    return value
+
+
 def _parse_docstring(doc: str) -> tuple[str, dict[str, str]]:
     doc = inspect.cleandoc(doc or "")
     summary, _, rest = doc.partition("\nArgs:")
@@ -151,6 +205,17 @@ class ToolRegistry:
             t.signature.bind(ctx, **args)
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}"
+        # Models often send null for "not set": use the default instead.
+        params = t.signature.parameters
+        for key in [k for k, v in args.items() if v is None]:
+            if params[key].default is not inspect.Parameter.empty:
+                del args[key]
+        props = t.schema["function"]["parameters"]["properties"]
+        for key, value in args.items():
+            try:
+                args[key] = coerce(value, props.get(key, {}))
+            except ValueError as e:
+                return f"error: bad value for {name}.{key}: {e}, got {value!r}"
         try:
             result = await t.fn(ctx, **args)
         except Exception as e:

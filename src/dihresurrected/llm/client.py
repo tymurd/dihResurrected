@@ -129,6 +129,9 @@ class OpenRouterClient:
         resp = await self._client.chat.completions.create(**kwargs)
         usage = await self._record_usage(resp)
 
+        if not resp.choices:  # some provider errors arrive as a 200 with no choices
+            log.error("llm %s returned no choices: %s", self.model, getattr(resp, "error", ""))
+            return ChatResult(content=None, usage=usage)
         msg = resp.choices[0].message
         calls = [
             ToolCall(id=c.id, name=c.function.name, arguments=c.function.arguments or "{}")
@@ -140,7 +143,13 @@ class OpenRouterClient:
     async def _record_usage(self, resp: Any) -> Usage | None:
         usage = resp.usage
         if usage is None:
-            return None
+            log.info("llm %s: no usage reported", self.model)
+            if self._on_usage:
+                try:
+                    await self._on_usage(self.model, None, None, None, None)
+                except Exception:
+                    log.exception("failed to record usage")
+            return Usage(calls=1)  # still a call, even if the provider didn't count it
         details = getattr(usage, "prompt_tokens_details", None)
         cached = getattr(details, "cached_tokens", None) if details else None
         cost = (usage.model_extra or {}).get("cost")

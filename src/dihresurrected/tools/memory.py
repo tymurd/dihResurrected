@@ -64,11 +64,23 @@ def _notes(memory_dir: Path) -> list[Path]:
 
 def memory_index(memory_dir: Path) -> str:
     """'- slug: description' lines for the prompt, sorted by name so the prefix is stable."""
+    notes = _notes(memory_dir)
     lines = []
-    for p in _notes(memory_dir)[:MAX_INDEX_ENTRIES]:
+    for p in notes[:MAX_INDEX_ENTRIES]:
         desc, _ = parse_note(p.read_text())
         lines.append(f"- {p.stem}: {desc}" if desc else f"- {p.stem}")
+    if len(notes) > MAX_INDEX_ENTRIES:
+        hidden = len(notes) - MAX_INDEX_ENTRIES
+        lines.append(f"({hidden} more notes not listed here; memory_search finds them)")
     return "\n".join(lines)
+
+
+def _to_trash(memory_dir: Path, path: Path) -> None:
+    """Move a note into memory/.trash with a timestamp, instead of losing it."""
+    trash = memory_dir / ".trash"
+    trash.mkdir(exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
+    path.rename(trash / f"{path.stem}-{stamp}.md")
 
 
 @tool
@@ -98,6 +110,8 @@ async def memory_save(
             f"error: note '{path.stem}' already exists. Use memory_edit to change it, "
             "or memory_save with overwrite=true to replace it"
         )
+    if path.exists():  # overwrite: keep the old version in the trash
+        _to_trash(ctx.settings.memory_dir, path)
     path.write_text(format_note(description, content))
     ctx.notes.append(f"saved memory {path.stem}")
     return f"saved note '{path.stem}'"
@@ -124,6 +138,8 @@ async def memory_edit(ctx: ToolContext, name: str, old: str, new: str) -> str:
     desc, body = parse_note(updated)
     if not desc:
         return "error: the edit would remove the description line"
+    if len(desc) > MAX_DESCRIPTION_CHARS:
+        return f"error: the description would be over {MAX_DESCRIPTION_CHARS} characters"
     if len(body) > MAX_NOTE_CHARS:
         return f"error: the note would be over {MAX_NOTE_CHARS} characters"
     path.write_text(updated)
@@ -186,9 +202,6 @@ async def memory_delete(ctx: ToolContext, name: str) -> str:
     path = note_path(memory_dir, name)
     if path is None or not path.exists():
         return f"error: no note named '{name}'"
-    trash = memory_dir / ".trash"
-    trash.mkdir(exist_ok=True)
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S-%f")
-    path.rename(trash / f"{path.stem}-{stamp}.md")
+    _to_trash(memory_dir, path)
     ctx.notes.append(f"deleted memory {path.stem}")
     return f"deleted note '{path.stem}'"

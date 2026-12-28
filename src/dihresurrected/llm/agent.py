@@ -43,13 +43,18 @@ class Agent:
         convo = list(messages)
         tools = self.registry.schemas() or None
         usage = Usage()
+        # Text the model wrote next to a tool call ("lmao" + react). If its final answer is
+        # empty because it thinks it already spoke, this is what gets sent.
+        spoken = ""
 
         for step in range(1, self.max_steps + 1):
             res = await self.llm.chat(convo, tools=tools)
             usage.add(res.usage)
             if not res.tool_calls:
-                return self._finish(res.content, ctx, step, usage)
+                return self._finish(res.content or spoken, ctx, step, usage)
 
+            if (res.content or "").strip():
+                spoken = res.content
             convo.append(res.assistant_message())
             for call in res.tool_calls:
                 log.info("tool call %s %s", call.name, call.arguments[:200])
@@ -62,7 +67,7 @@ class Agent:
         convo.append({"role": "user", "content": FINAL_NUDGE})
         res = await self.llm.chat(convo, tools=tools, tool_choice="none")
         usage.add(res.usage)
-        return self._finish(res.content, ctx, self.max_steps + 1, usage)
+        return self._finish(res.content or spoken, ctx, self.max_steps + 1, usage)
 
     @staticmethod
     def _finish(content: str | None, ctx: ToolContext, steps: int, usage: Usage) -> AgentResult:

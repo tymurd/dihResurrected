@@ -111,14 +111,18 @@ class Store:
 
     # --- short message refs -------------------------------------------------
 
-    async def ref_for(self, message_id: int) -> str:
-        """Stable short ref (hex, no '#') for a Discord message id."""
+    async def _ref_of(self, message_id: int) -> str | None:
         async with self.db.execute(
             "SELECT ref FROM refs WHERE message_id = ?", (message_id,)
         ) as cur:
             row = await cur.fetchone()
-        if row:
-            return row[0]
+        return row[0] if row else None
+
+    async def ref_for(self, message_id: int) -> str:
+        """Stable short ref (hex, no '#') for a Discord message id."""
+        ref = await self._ref_of(message_id)
+        if ref:
+            return ref
         digest = hashlib.sha1(str(message_id).encode()).hexdigest()
         for n in range(3, len(digest) + 1):
             try:
@@ -128,7 +132,11 @@ class Store:
                 await self.db.commit()
                 return digest[:n]
             except aiosqlite.IntegrityError:
-                continue
+                # Either the prefix belongs to another message (try a longer one), or a
+                # concurrent call just gave this message its ref (use that).
+                ref = await self._ref_of(message_id)
+                if ref:
+                    return ref
         raise RuntimeError(f"could not allocate ref for {message_id}")
 
     async def message_for(self, ref: str) -> int | None:
@@ -253,6 +261,20 @@ class Store:
         async with self.db.execute("SELECT MIN(message_id), MAX(message_id) FROM messages") as cur:
             lo, hi = await cur.fetchone()
         return lo, hi
+
+    async def archive_forget(self, message_id: int) -> None:
+        """Drop a message from the archive (found deleted on Discord)."""
+        await self.db.execute("DELETE FROM messages WHERE message_id = ?", (message_id,))
+        await self.db.commit()
+
+    async def archive_refresh(self, message_id: int, author: str, content: str) -> None:
+        """Replace an archived message's text with what Discord has now."""
+        await self.db.execute(
+            "INSERT INTO messages (message_id, author, content) VALUES (?, ?, ?)"
+            " ON CONFLICT(message_id) DO UPDATE SET content = excluded.content",
+            (message_id, author, content),
+        )
+        await self.db.commit()
 
     async def archive_many(self, rows: list[tuple[int, str, str]]) -> None:
         """Store (message_id, author, content) rows; messages already stored are kept as is."""

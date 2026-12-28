@@ -60,8 +60,11 @@ class TurnScheduler:
         run: Callable[[Trigger], Awaitable[None]],
         debounce: float,
         max_wait: float | None = None,
+        turn_timeout: float = 300,
     ):
         self._run = run
+        self._turn_timeout = turn_timeout
+        self._running: asyncio.Task | None = None
         self._debounce = debounce
         self._max_wait = max_wait if max_wait is not None else debounce * 4
         self._pending: Trigger | None = None
@@ -91,10 +94,29 @@ class TurnScheduler:
             trigger, self._pending = self._pending, None
             if trigger is None:
                 return
+            self._running = asyncio.current_task()
             try:
-                await self._run(trigger)
+                async with asyncio.timeout(self._turn_timeout):
+                    await self._run(trigger)
+            except TimeoutError:
+                log.error("turn %s gave up after %.0fs", trigger.reason, self._turn_timeout)
+            except asyncio.CancelledError:
+                if self._closed:
+                    raise
+                log.info("turn %s cancelled", trigger.reason)  # cancel(): don't end the task
             except Exception:
                 log.exception("turn failed for %s", trigger)
+            finally:
+                self._running = None
+
+    def cancel(self) -> None:
+        """Drop the waiting turn and stop the running one (used by !shutup)."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        self._pending = None
+        if self._running is not None:
+            self._running.cancel()
 
     async def drain(self) -> None:
         """Wait for any scheduled or running turn (used in tests and shutdown)."""

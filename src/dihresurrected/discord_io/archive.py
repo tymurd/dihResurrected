@@ -11,11 +11,13 @@ messages per request (discord.py waits out rate limits by itself):
 
 Step 2 runs once: when it reaches the beginning, kv 'archive_complete' is set. Its progress
 (the oldest message it has walked past) is saved in kv 'archive_cursor', so a restart halfway
-carries on from there.
+carries on from there. Step 1 saves its progress too ('archive_catchup'), because live
+messages arriving meanwhile move the newest stored id past the part not caught up yet.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -26,6 +28,19 @@ log = logging.getLogger(__name__)
 
 DONE_KEY = "archive_complete"
 CURSOR_KEY = "archive_cursor"
+CATCHUP_KEY = "archive_catchup"
+
+
+async def catchup_start(store: Any) -> int | None:
+    """Where step 1 starts: an unfinished catch-up's progress, else the newest stored id.
+    Call it before the gateway connects."""
+    saved = await store.kv_get(CATCHUP_KEY)
+    if saved:
+        return int(saved)
+    _, newest = await store.archive_bounds()
+    return newest
+
+
 BATCH = 500
 
 
@@ -44,7 +59,11 @@ async def _copy(
     async for m in history:
         seen += 1
         last_id = m.id
-        text = text_of(m)
+        try:
+            text = text_of(m)
+        except Exception:  # one odd message must not stop the copy for good
+            log.exception("archive: skipping message %s", m.id)
+            continue
         if text:
             rows.append((m.id, m.author.display_name, text))
         if seen % BATCH == 0:
@@ -72,13 +91,25 @@ async def backfill(
     messages that arrive meanwhile can't hide the offline gap."""
     try:
         if newest is not None:
+            await store.kv_set(CATCHUP_KEY, str(newest))
+
+            async def save_catchup(last_id: int) -> None:
+                await store.kv_set(CATCHUP_KEY, str(last_id))
+
             n = await _copy(
                 channel.history(limit=None, after=discord.Object(newest), oldest_first=True),
                 store,
                 text_of,
                 "catching up",
+                progress=save_catchup,
             )
+            await store.kv_set(CATCHUP_KEY, "")
             log.info("archive: caught up on %d messages from while offline", n)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # logged; the full pass below still gets its chance
+        log.exception("archive: catching up stopped by an error; will continue on the next start")
+    try:
         if await store.kv_get(DONE_KEY) != "1":
             cursor = await store.kv_get(CURSOR_KEY)
             before = discord.Object(int(cursor)) if cursor else None
@@ -96,5 +127,7 @@ async def backfill(
             )
             await store.kv_set(DONE_KEY, "1")
             log.info("archive: complete, walked %d messages", n)
-    except discord.HTTPException:
-        log.exception("archive: stopped by a Discord error; will continue on the next start")
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # a background task must log its death, never vanish
+        log.exception("archive: stopped by an error; will continue on the next start")

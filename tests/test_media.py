@@ -10,6 +10,7 @@ from PIL import Image
 
 from dihresurrected.discord_io.history import Media, gif_hint, media_from_message, media_kind
 from dihresurrected.discord_io.media import (
+    Budget,
     MediaReader,
     image_frames,
     is_discord_url,
@@ -223,7 +224,7 @@ def att(name, ct=""):
 async def test_image_caption_is_cached(store, cdn, settings):
     cdn.files["cat.png"] = cdn.files["same.png"] = png()
     r, llm = reader(store, cdn, settings, "  a red\nsquare ")
-    budget = NS(left=8)
+    budget = Budget(8)
     assert await r.describe(att("cat.png", "image/png"), budget) == "image: a red square"
     assert await r.describe(att("same.png", "image/png"), budget) == "image: a red square"
     assert len(llm.calls) == 1 and budget.left == 7  # same bytes: one vision call
@@ -235,7 +236,7 @@ async def test_gif_sends_frames_and_hint(store, cdn, settings):
     cdn.files["t.gif"] = gif(12)
     r, llm = reader(store, cdn, settings, "a cat dances")
     m = Media("embed_image", "gif", CDN + "t.gif", hint="cat dance")
-    assert await r.describe(m, NS(left=8)) == "gif: a cat dances"
+    assert await r.describe(m, Budget(8)) == "gif: a cat dances"
     content = llm.calls[0]["messages"][0]["content"]
     assert (
         len(content) == 5 and "frames" in content[0]["text"] and "cat dance" in content[0]["text"]
@@ -247,7 +248,7 @@ async def test_video_caption(store, cdn, settings):
     cdn.files["t.mp4"] = mp4(seconds=2)
     cdn.files["broken.mp4"] = b"not a video"
     r, llm = reader(store, cdn, settings, "a man slips on ice", "a cat dances")
-    b = NS(left=8)
+    b = Budget(8)
     assert await r.describe(att("clip.mp4", "video/mp4"), b) == (
         "video 0:05, has sound you can't hear: a man slips on ice"
     )
@@ -263,35 +264,33 @@ async def test_video_caption(store, cdn, settings):
     assert len(llm.calls) == 2  # cached
     assert "couldn't open it" in await r.describe(att("broken.mp4", "video/mp4"), b)
     cdn.files["new.mp4"] = mp4(seconds=3)
-    assert (
-        await r.describe(att("new.mp4", "video/mp4"), NS(left=0)) == "video: new.mp4, not watched"
-    )
+    assert await r.describe(att("new.mp4", "video/mp4"), Budget(0)) == "video: new.mp4, not watched"
 
 
 async def test_sticker_label(store, cdn, settings):
     cdn.files["1.png"] = png()
     r, _ = reader(store, cdn, settings, "a laughing face")
     m = Media("sticker", "kekw", CDN + "1.png", "image/png")
-    assert await r.describe(m, NS(left=8)) == "sticker kekw: a laughing face"
+    assert await r.describe(m, Budget(8)) == "sticker kekw: a laughing face"
 
 
 async def test_budget_and_failures(store, cdn, settings):
     cdn.files["a.png"] = png((1, 2, 3, 255))
     cdn.files["junk.png"] = b"not an image"
     r, llm = reader(store, cdn, settings, "", "a dark square")  # first answer empty = failed
-    assert "not looked at" in await r.describe(att("a.png", "image/png"), NS(left=0))
-    assert "couldn't open it" in await r.describe(att("junk.png", "image/png"), NS(left=8))
-    assert "couldn't look at it" in await r.describe(att("a.png", "image/png"), NS(left=8))
+    assert "not looked at" in await r.describe(att("a.png", "image/png"), Budget(0))
+    assert "couldn't open it" in await r.describe(att("junk.png", "image/png"), Budget(8))
+    assert "couldn't look at it" in await r.describe(att("a.png", "image/png"), Budget(8))
     # The failure was not cached: the next turn asks again and gets a caption.
-    assert await r.describe(att("a.png", "image/png"), NS(left=8)) == "image: a dark square"
-    assert "couldn't open it" in await r.describe(att("missing.png", "image/png"), NS(left=8))
+    assert await r.describe(att("a.png", "image/png"), Budget(8)) == "image: a dark square"
+    assert "couldn't open it" in await r.describe(att("missing.png", "image/png"), Budget(8))
     assert len(llm.calls) == 2
 
 
 async def test_refuses_non_discord_urls(store, cdn, settings):
     r, llm = reader(store, cdn, settings)
     m = Media("embed_image", "image", "https://evil.example/x.png")
-    assert await r.describe(m, NS(left=8)) == "image: link, couldn't open it"
+    assert await r.describe(m, Budget(8)) == "image: link, couldn't open it"
     assert cdn.hits == [] and llm.calls == []
 
 
@@ -303,7 +302,7 @@ async def test_text_and_pdf_files(store, cdn, settings):
     cdn.files["doc.pdf"] = pdf(["Hello from a PDF"])
     cdn.files["scan.pdf"] = pdf([""])
     r, llm = reader(store, cdn, settings)
-    b = NS(left=8)
+    b = Budget(8)
     assert (
         await r.describe(att("notes.txt", "text/plain"), b) == "file notes.txt:\nline one\nline two"
     )

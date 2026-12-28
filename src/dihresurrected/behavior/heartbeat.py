@@ -111,11 +111,19 @@ class Heartbeat:
 
     async def run(self) -> None:
         while True:
-            at = await self.scheduled()
-            # Short naps instead of one long sleep: stays right if the machine was suspended.
-            while (left := (at - self.now()).total_seconds()) > 0:
-                await asyncio.sleep(min(left, 600))
-            await self.tick()
+            try:
+                at = await self.scheduled()
+                # Short naps instead of one long sleep: stays right after a suspend.
+                while (left := (at - self.now()).total_seconds()) > 0:
+                    await asyncio.sleep(min(left, 600))
+                await self.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # never let the heartbeat die quietly
+                log.exception("heartbeat failed, trying again in a minute")
+                with contextlib.suppress(Exception):  # the database may be what failed
+                    await self.store.kv_set(KV_KEY, "")  # a bad saved value must not loop
+                await asyncio.sleep(60)
 
     def start(self) -> None:
         self._task = asyncio.create_task(self.run())
@@ -123,5 +131,5 @@ class Heartbeat:
     async def stop(self) -> None:
         if self._task:
             self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(BaseException):  # shutdown must go on regardless
                 await self._task

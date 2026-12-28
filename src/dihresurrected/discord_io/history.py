@@ -151,9 +151,20 @@ def view_from_message(m: discord.Message, self_id: int) -> MsgView:
 
 
 def message_text(v: MsgView) -> str:
-    """The text of a message with its attachments, as stored for edit/delete history."""
+    """The text of a message with its attachment labels, as the transcript shows it."""
     parts = [v.content] if v.content else []
     parts.extend(f"({a})" for a in v.attachments)
+    return " ".join(parts)
+
+
+def stored_text(v: MsgView) -> str:
+    """The text kept for edit/delete history and the archive.
+
+    Link previews (embeds) are left out: Discord adds them a moment after the message
+    arrives, as an edit event, and that must not look like the author edited anything.
+    """
+    parts = [v.content] if v.content else []
+    parts.extend(f"({m.label()})" for m in v.media if m.kind in ("attachment", "sticker"))
     return " ".join(parts)
 
 

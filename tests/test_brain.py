@@ -64,7 +64,8 @@ async def test_reply_reference_when_chat_moved_on(settings, store):
     ch = FakeChannel(5)
     b = Brain(settings, store, FakeLLM(text("late reply")), ToolRegistry())
     await b.run_turn(ch, 99, Trigger("addressed", 1002, "alice"))
-    assert ch.sent[0][1]["reference"].id == 1002
+    ref = ch.sent[0][1]["reference"]
+    assert ref.message_id == 1002 and ref.fail_if_not_exists is False
 
 
 async def test_prefix_stable_across_turns(settings, store):

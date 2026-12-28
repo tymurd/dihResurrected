@@ -11,6 +11,7 @@ Unprompted turns are filtered first:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import re
@@ -128,8 +129,7 @@ class Brain:
         refs = await self.refs_for(fresh)
 
         events = await self.store.events_since(self.last_event_id)
-        if events:
-            self.last_event_id = events[-1].id
+        newest_event = events[-1].id if events else self.last_event_id
         if first_fill:
             # Starting up: skip events from before the oldest message we are about to show.
             start = fresh[0].id if fresh else None
@@ -144,6 +144,7 @@ class Brain:
             items.append((snowflake_at(e.at), None, render_event(e, ref, self.tz)))
         items.sort(key=lambda it: it[0])
         self.window.extend((mid, line) for _, mid, line in items)
+        self.last_event_id = newest_event  # only now: a failure above must not lose events
         reactions = {
             v.id: format_reactions(v.reactions) for v in views[-self.settings.reaction_lines :]
         }
@@ -153,6 +154,9 @@ class Brain:
         system = (self.settings.prompts_dir / "system.md").read_text()
         persona = self.settings.persona_path.read_text()
         return system, persona, memory_index(self.settings.memory_dir)
+
+    async def read_prompt_files_async(self) -> tuple[str, str, str]:
+        return await asyncio.to_thread(self.read_prompt_files)
 
     def now(self) -> datetime:
         return datetime.now(UTC)
@@ -224,7 +228,7 @@ class Brain:
                 return SKIPPED
 
         transcript = await self.update_transcript(views, channel)
-        system, persona, memories = self.read_prompt_files()
+        system, persona, memories = await self.read_prompt_files_async()
         parts = PromptParts(
             system=system, persona=persona, memory_index=memories, transcript=transcript, tail=""
         )
@@ -259,6 +263,12 @@ class Brain:
             reply_to = None
             latest = views[-1].id if views else None
             if trigger.message_id and trigger.message_id != latest:
-                reply_to = channel.get_partial_message(trigger.message_id)
+                # fail_if_not_exists=False: if that message was deleted meanwhile, Discord
+                # sends a normal message instead of rejecting the whole reply.
+                reply_to = discord.MessageReference(
+                    message_id=trigger.message_id,
+                    channel_id=getattr(channel, "id", 0) or self.settings.channel_id,
+                    fail_if_not_exists=False,
+                )
             await send_reply(channel, result.text, reply_to=reply_to)
         return result

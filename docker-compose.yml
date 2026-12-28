@@ -8,6 +8,7 @@ services:
       SEARXNG_URL: http://searxng:8080
     volumes: [./data:/app/data]
     depends_on: [searxng]
+    mem_limit: 2g  # backstop: media decoding is capped, but never take the host down
     restart: unless-stopped
 
   nginx:

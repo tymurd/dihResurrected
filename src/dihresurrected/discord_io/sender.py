@@ -11,7 +11,8 @@ import discord
 
 MAX_LEN = 2000
 MAX_PARTS = 3
-ALLOWED_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True)
+# The owner's choice: the bot may ping anyone, roles, and @everyone/@here.
+ALLOWED_MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
 
 def chunk(text: str, limit: int = MAX_LEN) -> list[str]:

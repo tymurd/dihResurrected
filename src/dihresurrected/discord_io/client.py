@@ -14,8 +14,8 @@ from ..llm.client import OpenRouterClient
 from ..llm.vision import Vision
 from ..storage.db import Store
 from ..tools import registry
-from .archive import backfill
-from .history import message_text, view_from_message
+from .archive import backfill, catchup_start
+from .history import stored_text, view_from_message
 from .media import MediaReader
 
 log = logging.getLogger(__name__)
@@ -42,11 +42,12 @@ class Bot(discord.Client):
         self.store = await Store.open(self.settings.db_path)
         await self.store.prune_events()
         # Read before connecting: live messages arriving later must not hide the offline gap.
-        _, self._archive_newest = await self.store.archive_bounds()
+        self._archive_newest = await catchup_start(self.store)
         llm = OpenRouterClient(self.settings, on_usage=self.store.log_usage)
         self.web_http = httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (compatible; dihbot/0.1)"},
             timeout=20,
+            trust_env=False,  # no proxy env vars: open_link pins addresses and checks TLS by name
         )
         vision_llm = OpenRouterClient(
             self.settings,
@@ -60,7 +61,10 @@ class Bot(discord.Client):
             self.settings, self.store, llm, registry, http=self.web_http, media=media
         )
         self.scheduler = TurnScheduler(
-            self._run_turn, self.settings.debounce_seconds, self.settings.max_wait_seconds
+            self._run_turn,
+            self.settings.debounce_seconds,
+            self.settings.max_wait_seconds,
+            self.settings.turn_timeout_seconds,
         )
         self.heartbeat = Heartbeat(self.settings, self.store, self.scheduler.request)
         self.heartbeat.start()
@@ -94,7 +98,7 @@ class Bot(discord.Client):
         return names
 
     def _text(self, message: discord.Message) -> str:
-        return message_text(view_from_message(message, self.user.id if self.user else 0))
+        return stored_text(view_from_message(message, self.user.id if self.user else 0))
 
     async def on_message(self, message: discord.Message) -> None:
         if message.channel.id != self.settings.channel_id or self.user is None:
@@ -125,6 +129,8 @@ class Bot(discord.Client):
         if command == "!shutup":
             until = datetime.now(UTC) + timedelta(hours=self.settings.shutup_hours)
             await self.store.kv_set(MUTE_KEY, until.isoformat())
+            if self.scheduler:
+                self.scheduler.cancel()  # also stop a reply that's being written right now
             log.info("muted until %s", until.isoformat())
             emoji = "🤐"
         else:
@@ -186,7 +192,7 @@ class Bot(discord.Client):
             await self.heartbeat.stop()
         if self._archive_task:
             self._archive_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(BaseException):  # it logs its own errors
                 await self._archive_task  # finish before the database closes
         if self.scheduler:
             await self.scheduler.shutdown()
