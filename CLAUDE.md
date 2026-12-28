@@ -7,6 +7,7 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 ## Commands
 - `uv sync` / `uv run dihresurrected` (needs `.env`, see `.env.example`)
 - `uv run pytest` / `uv run ruff check . && uv run ruff format .`
+- `uv run dihresurrected-stats [--days N]` daily calls, tokens, cache % and cost from state.db
 - `docker compose up --build` runs the full stack (bot + nginx + searxng)
 - `.env` holds only values that are the same locally and in Docker (tokens, ids, models, TZ).
   Container-only values (`DATA_DIR=/app/data`, `SEARXNG_URL=http://searxng:8080`) live in
@@ -27,7 +28,8 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
   the order in `llm/prompt.py`: tools → persona → system rules → memory index → transcript →
   dynamic tail. Never put timestamps, random values or unordered dicts early. The
   transcript window is append-only (sticky) and only trims at the threshold. Check
-  `cached_tokens` in logs after prompt changes. Edits and deletions never rewrite old lines:
+  the `turn ... | prompt: ...` log line after prompt changes: it shows the cache % and which
+  section changed. Edits and deletions never rewrite old lines:
   they are appended as event lines (`message_events` table, `render_event`).
 - **The chat model is text-only.** Media gets to it only as captions from `llm/vision.py`.
 - **Tools never raise.** Return an error string the model can act on.
@@ -45,4 +47,6 @@ Full design: `docs/PLAN.md`. Build in its phase order (skeleton → talk → too
 Done: phase 1 (skeleton), phase 2 (mention replies, sticky transcript, agent loop, sender,
 edit/delete tracking), phase 3 (memory, persona, react/stay_silent, web_search, open_link, site),
 phase 4 (vision captions, GIF and video frames, text/PDF files, link previews, pins),
-phase 5 (chatter gate on the cached prompt, engaged window, heartbeat, quiet hours, `!shutup`).
+phase 5 (chatter gate on the cached prompt, engaged window, heartbeat, quiet hours, `!shutup`),
+phase 6 (per-turn usage and cache log line naming what changed in the prompt, stats command,
+persona and site seeds in `prompts/`, copied only when missing).

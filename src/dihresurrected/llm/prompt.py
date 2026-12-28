@@ -23,6 +23,24 @@ class PromptParts:
     tail: str
 
 
+def prompt_changes(old: PromptParts | None, new: PromptParts, live_lines: int = 0) -> str:
+    """Which part of the cacheable prefix changed since the last turn, for the logs.
+
+    The first changed section is where DeepSeek's cache stops matching, so everything after
+    it is paid in full. live_lines: the last N transcript lines may change anyway (reactions).
+    """
+    if old is None:
+        return "first turn since start"
+    for name in ("persona", "system", "memory_index"):
+        if getattr(old, name) != getattr(new, name):
+            return f"{name} changed (cache resets from there)"
+    old_lines = old.transcript.splitlines()
+    stable = old_lines[: max(0, len(old_lines) - live_lines)]
+    if new.transcript.splitlines()[: len(stable)] == stable:
+        return "stable (transcript only appended)"
+    return "transcript trimmed (cache resets from the chat)"
+
+
 def build_messages(p: PromptParts) -> list[dict[str, Any]]:
     system = "# Who you are\n" + p.persona.strip() + "\n\n" + p.system.strip()
     if p.memory_index.strip():

@@ -1,4 +1,9 @@
-"""First-run setup of the data volume."""
+"""First-run setup of the data volume.
+
+Seeds are copied only when the file doesn't exist yet. The persona, memories and site in
+data/ belong to the bot: a restart (or a rebuilt container, since data/ is a mounted folder)
+never touches them.
+"""
 
 import logging
 import re
@@ -8,12 +13,6 @@ from .config import Settings
 from .tools.snapshots import snapshot
 
 log = logging.getLogger(__name__)
-
-SITE_SEED = (
-    '<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>my corner</title>\n'
-    "<style>\nbody { font-family: monospace; background: #111; color: #eee; }\n</style>\n"
-    "</head>\n<body>\n<h1>nothing here yet</h1>\n</body>\n</html>\n"
-)
 
 _CSS_LINK = re.compile(
     r'[ \t]*<link[^>]*href=["\']?(?:\./)?style\.css["\']?[^>]*>\n?', re.IGNORECASE
@@ -60,4 +59,5 @@ def ensure_data_dir(s: Settings) -> None:
     inline_old_stylesheet(s)
     page = s.site_dir / "index.html"
     if not page.exists():
-        page.write_text(SITE_SEED)
+        shutil.copy(s.prompts_dir / "site.default.html", page)
+        log.info("created the starter site")

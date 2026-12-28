@@ -32,10 +32,10 @@ async def test_site_tools_take_no_file_argument(ctx):
 
 
 async def test_site_edit_and_write_snapshot(ctx, settings):
-    assert "<h1>nothing here yet</h1>" in await site_read(ctx)
-    assert "edited" in await site_edit(ctx, "nothing here yet", "hi")
-    assert "<h1>hi</h1>" in await site_read(ctx)
-    assert "not found" in await site_edit(ctx, "nothing here yet", "x")
+    assert "<p>nothing written here yet.</p>" in await site_read(ctx)
+    assert "edited" in await site_edit(ctx, "nothing written here yet.", "hi")
+    assert "<p>hi</p>" in await site_read(ctx)
+    assert "not found" in await site_edit(ctx, "nothing written here yet.", "x")
     page = "<html><style>b{}</style><script>1</script></html>"
     assert "wrote" in await site_write(ctx, page)
     assert (settings.site_dir / "index.html").read_text() == page

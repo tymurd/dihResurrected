@@ -24,9 +24,39 @@ class ToolCall:
 
 
 @dataclass
+class Usage:
+    """Token counts and cost of one or more calls. Missing numbers count as 0."""
+
+    calls: int = 0
+    prompt: int = 0
+    cached: int = 0
+    completion: int = 0
+    cost: float = 0.0
+
+    def add(self, other: Usage | None) -> None:
+        if other is None:
+            return
+        self.calls += other.calls
+        self.prompt += other.prompt
+        self.cached += other.cached
+        self.completion += other.completion
+        self.cost += other.cost
+
+    def summary(self) -> str:
+        if not self.calls:
+            return "no llm calls"
+        pct = round(100 * self.cached / self.prompt) if self.prompt else 0
+        return (
+            f"calls={self.calls} prompt={self.prompt} cached={self.cached} ({pct}%) "
+            f"completion={self.completion} cost=${self.cost:.5f}"
+        )
+
+
+@dataclass
 class ChatResult:
     content: str | None
     tool_calls: list[ToolCall] = field(default_factory=list)
+    usage: Usage | None = None
 
     def assistant_message(self) -> dict[str, Any]:
         """The message to append to the conversation so the next call sees this turn."""
@@ -97,7 +127,7 @@ class OpenRouterClient:
                 kwargs["tool_choice"] = tool_choice
 
         resp = await self._client.chat.completions.create(**kwargs)
-        await self._record_usage(resp)
+        usage = await self._record_usage(resp)
 
         msg = resp.choices[0].message
         calls = [
@@ -105,12 +135,12 @@ class OpenRouterClient:
             for c in (msg.tool_calls or [])
             if c.type == "function"
         ]
-        return ChatResult(content=msg.content, tool_calls=calls)
+        return ChatResult(content=msg.content, tool_calls=calls, usage=usage)
 
-    async def _record_usage(self, resp: Any) -> None:
+    async def _record_usage(self, resp: Any) -> Usage | None:
         usage = resp.usage
         if usage is None:
-            return
+            return None
         details = getattr(usage, "prompt_tokens_details", None)
         cached = getattr(details, "cached_tokens", None) if details else None
         cost = (usage.model_extra or {}).get("cost")
@@ -129,3 +159,6 @@ class OpenRouterClient:
                 )
             except Exception:
                 log.exception("failed to record usage")
+        return Usage(
+            1, usage.prompt_tokens or 0, cached or 0, usage.completion_tokens or 0, cost or 0
+        )

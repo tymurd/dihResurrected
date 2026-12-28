@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..tools.registry import ToolContext, ToolRegistry
-from .client import ChatModel
+from .client import ChatModel, Usage
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ class AgentResult:
     text: str
     silent: bool
     steps: int
+    usage: Usage = field(default_factory=Usage)
 
 
 def clean_reply(text: str) -> str:
@@ -41,11 +42,13 @@ class Agent:
     async def run(self, messages: list[dict[str, Any]], ctx: ToolContext) -> AgentResult:
         convo = list(messages)
         tools = self.registry.schemas() or None
+        usage = Usage()
 
         for step in range(1, self.max_steps + 1):
             res = await self.llm.chat(convo, tools=tools)
+            usage.add(res.usage)
             if not res.tool_calls:
-                return self._finish(res.content, ctx, step)
+                return self._finish(res.content, ctx, step, usage)
 
             convo.append(res.assistant_message())
             for call in res.tool_calls:
@@ -53,16 +56,17 @@ class Agent:
                 output = await self.registry.call(call.name, call.arguments, ctx)
                 convo.append({"role": "tool", "tool_call_id": call.id, "content": output})
             if ctx.silent:
-                return AgentResult("", True, step)
+                return AgentResult("", True, step, usage)
 
         # Step budget spent: ask for a final answer with tools disabled.
         convo.append({"role": "user", "content": FINAL_NUDGE})
         res = await self.llm.chat(convo, tools=tools, tool_choice="none")
-        return self._finish(res.content, ctx, self.max_steps + 1)
+        usage.add(res.usage)
+        return self._finish(res.content, ctx, self.max_steps + 1, usage)
 
     @staticmethod
-    def _finish(content: str | None, ctx: ToolContext, steps: int) -> AgentResult:
+    def _finish(content: str | None, ctx: ToolContext, steps: int, usage: Usage) -> AgentResult:
         if ctx.silent:
-            return AgentResult("", True, steps)
+            return AgentResult("", True, steps, usage)
         text = clean_reply(content or "")
-        return AgentResult(text, not text, steps)
+        return AgentResult(text, not text, steps, usage)

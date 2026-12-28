@@ -35,8 +35,8 @@ from .discord_io.history import (
 )
 from .discord_io.sender import send_reply
 from .llm.agent import Agent, AgentResult
-from .llm.client import ChatModel
-from .llm.prompt import PromptParts, build_messages
+from .llm.client import ChatModel, Usage
+from .llm.prompt import PromptParts, build_messages, prompt_changes
 from .storage.db import Store, snowflake_at
 from .tools.memory import memory_index
 from .tools.registry import ToolContext, ToolRegistry
@@ -77,6 +77,7 @@ class Brain:
         self.llm = llm
         self.rng = rng or random.Random()
         self.quiet = parse_quiet_hours(settings.quiet_hours)
+        self.last_parts: PromptParts | None = None  # for logging what broke the cache
 
     # --- context --------------------------------------------------------------
 
@@ -190,7 +191,7 @@ class Brain:
         cutoff = self.now() - timedelta(minutes=self.settings.engaged_minutes)
         return any(v.is_self and v.created_at >= cutoff for v in views)
 
-    async def gate(self, parts: PromptParts) -> str:
+    async def gate(self, parts: PromptParts) -> tuple[str, Usage | None]:
         """reply | react | none. Same prompt prefix as a turn, so it is mostly cached."""
         messages = build_messages(replace(parts, tail=GATE_TAIL))
         try:
@@ -199,9 +200,9 @@ class Brain:
             )
         except Exception:  # a failed gate just means: don't jump in
             log.exception("gate call failed")
-            return "none"
+            return "none", None
         m = re.search(r"\b(reply|react|none)\b", (res.content or "").lower())
-        return m.group(1) if m else "none"
+        return (m.group(1) if m else "none"), res.usage
 
     # --- turn -----------------------------------------------------------------
 
@@ -227,21 +228,30 @@ class Brain:
         parts = PromptParts(
             system=system, persona=persona, memory_index=memories, transcript=transcript, tail=""
         )
+        changes = prompt_changes(self.last_parts, parts, self.settings.reaction_lines)
+        self.last_parts = parts
+        usage = Usage()
+        reason = trigger.reason
         if trigger.reason == "chatter":
-            decision = await self.gate(parts)
-            log.info("gate (engaged=%s) -> %s", engaged, decision)
+            decision, gate_usage = await self.gate(parts)
+            usage.add(gate_usage)
+            reason = f"chatter (engaged={engaged}) -> gate: {decision}"
             if decision == "none":
+                log.info("turn %s | %s | prompt: %s", reason, usage.summary(), changes)
                 return SKIPPED
             trigger = replace(trigger, reason=decision)
         parts = replace(parts, tail=await self.tail(trigger, views))
         ctx = ToolContext(settings=self.settings, store=self.store, channel=channel, http=self.http)
         result = await self.agent.run(build_messages(parts), ctx)
+        usage.add(result.usage)
         log.info(
-            "turn %s -> steps=%d silent=%s %s",
-            trigger.reason,
+            "turn %s | steps=%d silent=%s | %s | prompt: %s%s",
+            reason,
             result.steps,
             result.silent,
-            "; ".join(ctx.notes),
+            usage.summary(),
+            changes,
+            "".join(f" | {n}" for n in ctx.notes),
         )
 
         if result.text:
