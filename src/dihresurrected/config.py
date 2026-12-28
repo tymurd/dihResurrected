@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     openrouter_api_key: str
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     chat_model: str = "deepseek/deepseek-v3.2"
-    vision_model: str = "google/gemini-2.5-flash"
+    vision_model: str = "z-ai/glm-5.3-flash"
     provider_order: list[str] = ["DeepSeek"]
 
     searxng_url: str = "http://localhost:8888"  # compose overrides this in the container

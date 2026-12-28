@@ -4,7 +4,7 @@
 The repo is a fresh `uv` project (Python 3.12, `src/dihresurrected/__init__.py`, nothing else yet). The goal is a Discord bot that lives in **one channel on one server** and talks like a person. It reads the last ~50 messages and sends them to **DeepSeek V3.2 through OpenRouter**. It uses tools to manage its own long-term memory (md files), web search (local SearXNG), opening links, rewriting its own persona, reacting to messages, and editing a small website served by nginx. Beyond replying when addressed, it should join active conversations and speak up at random times of day. Everything ships with docker compose.
 
 Two constraints from the model choice affect the whole design:
-1. **DeepSeek V3.2 is text-only.** To see images and GIFs we need a separate cheap vision model (e.g. `google/gemini-2.5-flash` on OpenRouter). It turns media into text descriptions, which are cached by attachment hash and then put into the transcript.
+1. **DeepSeek V3.2 is text-only.** To see images and GIFs we need a separate cheap vision model (e.g. `z-ai/glm-5.3-flash` on OpenRouter; Gemini 2.5 Flash was the first choice until OpenRouter retired it). It turns media into text descriptions, which are cached by attachment hash and then put into the transcript.
 2. **DeepSeek caching is automatic prefix caching.** Nothing has to be marked, but the prompt *prefix* must be byte-identical between calls, and OpenRouter has to route to a provider that caches. So: pin the provider order, keep a strict prompt layout, and use an append-only "sticky" history window (see Prompt & caching).
 
 ## Stack
