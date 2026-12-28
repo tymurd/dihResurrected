@@ -1,5 +1,8 @@
 services:
   bot:
+    # Published by CI on every push to main (amd64 + arm64). `docker compose pull` gets it;
+    # `docker compose up --build` builds it locally instead.
+    image: tymurd1/dih-resurrected:latest
     build: { context: ., dockerfile: docker/Dockerfile }
     env_file: .env
     # Container-only values. These override .env, so .env stays usable for `uv run`.

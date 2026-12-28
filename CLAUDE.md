@@ -9,6 +9,8 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
 - `uv run pytest` / `uv run ruff check . && uv run ruff format .`
 - `uv run dihresurrected-stats [--days N]` daily calls, tokens, cache % and cost from state.db
 - `docker compose up --build` runs the full stack (bot + nginx + searxng)
+- CI (`.github/workflows/ci.yml`): lint + tests on every push/PR; pushes to main also publish
+  `tymurd1/dih-resurrected` (`latest`, `sha-<commit>`) for amd64 + arm64. Needs the `DOCKERHUB_TOKEN` secret.
 - `.env` holds only values that are the same locally and in Docker (tokens, ids, models, TZ).
   Container-only values (`DATA_DIR=/app/data`, `SEARXNG_URL=http://searxng:8080`) live in
   `docker-compose.yml` under `environment:`. Never put them in `.env`. Exception: secrets for
