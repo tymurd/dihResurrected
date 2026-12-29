@@ -296,7 +296,7 @@ class Store:
         Every term must appear. Terms of 3+ characters use the full-text index; shorter ones
         fall back to a plain substring check.
         """
-        where, args = [], []
+        where, args = ["content != ''"], []  # joins and pins are stored without text
         terms = search_terms(query)
         long_terms = [t for t in terms if len(t) >= 3]
         if long_terms:
@@ -318,7 +318,7 @@ class Store:
         if before_id is not None:
             where.append("message_id < ?")
             args.append(before_id)
-        clause = " WHERE " + " AND ".join(where) if where else ""
+        clause = " WHERE " + " AND ".join(where)
         async with self.db.execute(f"SELECT COUNT(*) FROM messages{clause}", args) as cur:
             (total,) = await cur.fetchone()
         async with self.db.execute(

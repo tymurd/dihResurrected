@@ -9,6 +9,8 @@ messages per request (discord.py waits out rate limits by itself):
      already stored are skipped (INSERT OR IGNORE), so this also fills the gaps from
      earlier times the bot was offline.
 
+Step 1 runs again after every reconnect, for what was sent during the outage.
+
 Step 2 runs once: when it reaches the beginning, kv 'archive_complete' is set. Its progress
 (the oldest message it has walked past) is saved in kv 'archive_cursor', so a restart halfway
 carries on from there. Step 1 saves its progress too ('archive_catchup'), because live
@@ -33,7 +35,7 @@ CATCHUP_KEY = "archive_catchup"
 
 async def catchup_start(store: Any) -> int | None:
     """Where step 1 starts: an unfinished catch-up's progress, else the newest stored id.
-    Call it before the gateway connects."""
+    Call it before the gateway (re)connects."""
     saved = await store.kv_get(CATCHUP_KEY)
     if saved:
         return int(saved)

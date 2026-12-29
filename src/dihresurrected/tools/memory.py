@@ -26,8 +26,8 @@ SEARCH_RESULTS = 5
 
 
 def slugify(name: str) -> str:
-    """'Bob's Birthday!' -> 'bob-s-birthday'. Empty string if nothing usable is left."""
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    """'Bob's Birthday!' -> 'bob-s-birthday', in any alphabet. Empty string if nothing usable is left."""
+    slug = re.sub(r"[\W_]+", "-", name.lower()).strip("-")
     return slug[:60].strip("-")
 
 
@@ -168,7 +168,7 @@ async def memory_search(ctx: ToolContext, query: str, read: bool = False) -> str
     if exact and exact.exists():
         return f"# {exact.stem}\n{exact.read_text()}"
 
-    words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 1]
+    words = [w for w in re.findall(r"[^\W_]+", query.lower()) if len(w) > 1]
     if not words:
         return "error: query has no searchable words"
     hits = []

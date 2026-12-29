@@ -132,7 +132,13 @@ def view_from_message(m: discord.Message, self_id: int) -> MsgView:
         kind = "other"
 
     ref_id = m.reference.message_id if m.reference else None
-    media = media_from_message(m) if kind == "default" else ()
+    content = m.clean_content if kind != "other" else m.system_content
+    source = m
+    if m.message_snapshots:  # a forward: the message itself is empty, the snapshot has it all
+        source = m.message_snapshots[0]
+        content = f"(forwarded) {source.content}".strip()
+        ref_id = None  # points at the original, often in another channel; not a reply
+    media = media_from_message(source) if kind == "default" else ()
     reactions = tuple((str(r.emoji), r.count) for r in m.reactions)
 
     return MsgView(
@@ -140,7 +146,7 @@ def view_from_message(m: discord.Message, self_id: int) -> MsgView:
         author=m.author.display_name,
         is_self=m.author.id == self_id,
         created_at=m.created_at,
-        content=m.clean_content if kind != "other" else m.system_content,
+        content=content,
         kind=kind,
         reply_to_id=ref_id if kind == "default" else None,
         pinned_id=ref_id if kind == "pin" else None,

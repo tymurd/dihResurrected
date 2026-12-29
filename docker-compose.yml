@@ -12,6 +12,8 @@ services:
     volumes: [./data:/app/data]
     depends_on: [searxng]
     mem_limit: 2g  # backstop: media decoding is capped, but never take the host down
+    stop_signal: SIGINT  # Python only shuts down cleanly on SIGINT, not on Docker's SIGTERM
+    stop_grace_period: 45s  # a running reply gets up to 30s to finish
     restart: unless-stopped
 
   nginx:

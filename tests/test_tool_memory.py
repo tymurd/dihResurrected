@@ -34,6 +34,14 @@ async def test_save_search_read(ctx):
     assert "no notes match" in await memory_search(ctx, "zebra")
 
 
+async def test_any_alphabet(ctx, settings):
+    assert "saved" in await memory_save(ctx, "Кіт 1", "кіт Богдана", "любить піцу")
+    assert "saved" in await memory_save(ctx, "Пес 1", "пес", "спить")  # not the same note
+    assert (settings.memory_dir / "кіт-1.md").exists()
+    assert (await memory_search(ctx, "ПІЦУ")).startswith("- кіт-1: кіт Богдана")
+    assert slugify("../Їжак_ґ") == "їжак-ґ"
+
+
 async def test_overwrite_and_limits(ctx):
     await memory_save(ctx, "x", "first", "one")
     assert "saved" in await memory_save(ctx, "x", "second", "two", overwrite=True)

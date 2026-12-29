@@ -14,7 +14,7 @@ from PIL import Image
 from dihresurrected.behavior.triggers import Trigger, TurnScheduler
 from dihresurrected.discord_io import media
 from dihresurrected.discord_io.archive import CATCHUP_KEY, DONE_KEY, backfill, catchup_start
-from dihresurrected.discord_io.history import Media, MsgView, stored_text
+from dihresurrected.discord_io.history import Media, MsgView, stored_text, view_from_message
 from dihresurrected.discord_io.media import Budget, MediaReader, check_pixels
 from dihresurrected.llm.agent import Agent
 from dihresurrected.llm.client import OpenRouterClient
@@ -548,3 +548,121 @@ async def test_client_counts_calls_without_usage_and_survives_no_choices(setting
     client._client = NS(chat=NS(completions=NS(create=create)))
     res = await client.chat([{"role": "user", "content": "hi"}])
     assert res.content is None and res.usage.calls == 1
+
+
+# --- audit fixes ---------------------------------------------------------------------------
+
+
+async def test_reconnect_fills_the_gap_even_while_a_copy_is_running(settings, store, monkeypatch):
+    from dihresurrected.discord_io.client import Bot
+
+    bot = Bot(settings)
+    bot.store = store
+    monkeypatch.setattr(bot, "_archive_text", lambda m: m.text)
+    channel = Channel(range(1, 11))
+    monkeypatch.setattr(bot, "get_channel", lambda _: channel)
+    await bot.on_ready()  # first start: copies 1-10
+    await bot._archive_task
+
+    await bot.on_disconnect()
+    channel = Channel(range(1, 21))
+    await store.archive_many([(20, "u", "m20")])  # live message right after the reconnect
+    await bot.on_disconnect()  # a second drop before on_ready must not move the start
+    running = asyncio.create_task(asyncio.sleep(0.02))
+    bot._archive_task = running
+    await bot.on_ready()
+    await bot._archive_task
+    assert running.done()
+    assert [i for i in range(1, 21) if await store.message_text(i) is None] == []
+
+
+async def test_stuck_decodes_do_not_block_later_media(store, settings, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(media, "DECODE_TIMEOUT", 0.05)
+    r = MediaReader(store, None, Vision(FakeLLM()), settings)
+    release = threading.Event()
+    # Two get a slot and hang, two wait for one: all give up.
+    waits = [r._decode(release.wait, 5) for _ in range(media.DECODE_CONCURRENCY + 2)]
+    out = await asyncio.wait_for(asyncio.gather(*waits, return_exceptions=True), 1)
+    assert all(isinstance(e, media.Failed) for e in out)
+    monkeypatch.setattr(media, "DECODE_TIMEOUT", 60)
+    with pytest.raises(media.Failed):  # at once, not after another 60 seconds
+        await asyncio.wait_for(r._decode(lambda: 1), 1)
+    release.set()
+    await asyncio.sleep(0.1)
+    assert await r._decode(lambda: 1) == 1  # the slots came back
+
+
+async def test_newest_media_get_the_budget_and_few_files_are_open(store, settings, monkeypatch):
+    r = MediaReader(store, None, Vision(FakeLLM(*[text("seen")] * 8)), settings)
+    active = peak = 0
+    real = r._describe
+
+    async def counted(m, budget):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            return await real(m, budget)
+        finally:
+            active -= 1
+
+    async def download(url, limit):
+        await asyncio.sleep(0.001)
+        return url.encode()
+
+    monkeypatch.setattr(r, "_describe", counted)
+    monkeypatch.setattr(r, "_download", download)
+    monkeypatch.setattr(media, "image_frames", lambda data: [data])
+    now = datetime.now(UTC)
+    views = [MsgView(i, "u", False, now, media=(att(f"{i}.png", "image/png"),)) for i in range(30)]
+    out = await r.describe_views(views)
+    assert [v.id for v in out] == list(range(30))
+    assert [v.id for v in out if v.attachments == ("image: seen",)] == list(range(22, 30))
+    assert peak == media.CONCURRENCY
+
+
+def forward():
+    snap = NS(
+        content="big news",
+        attachments=[NS(filename="a.png", url=CDN + "a.png", content_type="image/png", size=1)],
+        stickers=[],
+        embeds=[],
+    )
+    return NS(
+        id=5,
+        type=discord.MessageType.default,
+        author=NS(id=1, display_name="alice"),
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        clean_content="",
+        reference=NS(message_id=4),
+        message_snapshots=[snap],
+        reactions=[],
+        edited_at=None,
+    )
+
+
+def test_forwarded_message_shows_its_text_and_media():
+    v = view_from_message(forward(), 0)
+    assert stored_text(v) == "(forwarded) big news (image: a.png)"
+    assert v.reply_to_id is None
+
+
+async def test_only_real_edits_are_recorded(settings, store):
+    from dihresurrected.discord_io.client import Bot
+
+    bot = Bot(settings)
+    bot.store = store
+    msg = forward()
+    payload = NS(channel_id=settings.channel_id, message=msg, cached_message=None)
+    await bot.on_raw_message_edit(payload)  # pinned: Discord sends an update without edited_at
+    assert await store.events_since(0) == []
+    msg.edited_at = datetime.now(UTC)
+    await bot.on_raw_message_edit(payload)
+    assert len(await store.events_since(0)) == 1
+
+
+async def test_search_skips_messages_without_text(store):
+    await store.archive_many([(1, "bob", "hi"), (2, "bob", "")])
+    assert await store.search_messages(author="bob") == (1, [(1, "bob", "hi")])

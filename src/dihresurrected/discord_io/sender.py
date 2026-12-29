@@ -32,11 +32,16 @@ def chunk(text: str, limit: int = MAX_LEN) -> list[str]:
 
 
 def split_reply(text: str, max_parts: int = MAX_PARTS) -> list[str]:
-    """Blank lines separate messages; anything past max_parts is merged into the last one."""
-    parts = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    """Blank lines separate messages; anything past max_parts is merged into the last one.
+
+    Text with a code block isn't split at blank lines, which would cut the block in two.
+    Never more than max_parts messages: what doesn't fit is dropped.
+    """
+    parts = [text] if "```" in text else re.split(r"\n\s*\n", text)
+    parts = [p.strip() for p in parts if p.strip()]
     if len(parts) > max_parts:
         parts = parts[: max_parts - 1] + ["\n\n".join(parts[max_parts - 1 :])]
-    return [piece for p in parts for piece in chunk(p)]
+    return [piece for p in parts for piece in chunk(p)][:max_parts]
 
 
 def typing_delay(text: str) -> float:

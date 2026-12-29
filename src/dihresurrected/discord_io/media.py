@@ -45,7 +45,7 @@ IMAGE_SIDE = 1024  # still images are shrunk to fit this box before captioning
 FRAME_SIDE = 512  # GIF frames are smaller: four of them go in one call
 GIF_FRAMES = 4
 VIDEO_FRAMES = 6
-CONCURRENCY = 4  # downloads at once
+CONCURRENCY = 4  # files handled (and held in memory) at once
 DECODE_CONCURRENCY = 2  # Pillow/PyAV/pypdf jobs at once (each can use a few hundred MB)
 DECODE_TIMEOUT = 60  # seconds for one decode job
 MAX_PIXELS = 40_000_000  # bigger images/videos are refused before decoding
@@ -218,6 +218,7 @@ class MediaReader:
         self.max_per_turn = settings.max_media_per_turn
         self._sem = asyncio.Semaphore(CONCURRENCY)
         self._decode_sem = asyncio.Semaphore(DECODE_CONCURRENCY)
+        self._overdue = 0  # decode slots held by jobs that timed out and are still running
         self._pool = ThreadPoolExecutor(DECODE_CONCURRENCY, thread_name_prefix="media")
 
     async def describe_views(self, views: list[MsgView]) -> list[MsgView]:
@@ -230,12 +231,17 @@ class MediaReader:
             labels = await asyncio.gather(*(self.describe(m, budget) for m in v.media))
             return replace(v, attachments=tuple(labels))
 
-        return list(await asyncio.gather(*(one(v) for v in views)))
+        # Newest first: if the budget runs out, it's the old media that go without.
+        return (await asyncio.gather(*(one(v) for v in reversed(views))))[::-1]
 
     async def describe(self, m: Media, budget: Budget) -> str:
+        if m.kind == "link" or not m.url:
+            return m.label()
+        async with self._sem:
+            return await self._describe(m, budget)
+
+    async def _describe(self, m: Media, budget: Budget) -> str:
         try:
-            if m.kind == "link" or not m.url:
-                return m.label()
             kind = media_kind(m.content_type, m.name)
             if m.kind in ("sticker", "embed_image") and kind != "video":
                 kind = "image"
@@ -261,7 +267,7 @@ class MediaReader:
         """
         if not is_discord_url(url):
             raise ValueError(f"refusing to download non-Discord url {url}")
-        async with self._sem, self.http.stream("GET", url, timeout=30) as resp:
+        async with self.http.stream("GET", url, timeout=30) as resp:
             resp.raise_for_status()
             body = bytearray()
             async for chunk in resp.aiter_bytes():
@@ -276,9 +282,16 @@ class MediaReader:
         A thread can't be stopped, so a decode that times out keeps running in the
         background. Its slot is only given back when it really finishes, so at most
         DECODE_CONCURRENCY decodes ever run (and hold memory) at once, and the default
-        thread pool that the rest of the bot uses is never clogged by them.
+        thread pool that the rest of the bot uses is never clogged by them. When such jobs
+        hold every slot, new ones fail at once instead of using up the turn's time.
         """
-        await self._decode_sem.acquire()
+        if self._overdue >= DECODE_CONCURRENCY:
+            raise Failed("took too long to open")
+        try:
+            async with asyncio.timeout(DECODE_TIMEOUT):
+                await self._decode_sem.acquire()
+        except TimeoutError:
+            raise Failed("took too long to open") from None
         try:
             job = asyncio.get_running_loop().run_in_executor(self._pool, fn, *args)
         except BaseException:
@@ -294,6 +307,12 @@ class MediaReader:
         try:
             return await asyncio.wait_for(asyncio.shield(job), DECODE_TIMEOUT)
         except TimeoutError:
+            self._overdue += 1
+
+            def ended(_: asyncio.Future) -> None:
+                self._overdue -= 1
+
+            job.add_done_callback(ended)
             raise Failed("took too long to open") from None
         except Exception as e:  # noqa: BLE001 - decoders raise all sorts; all mean "can't open"
             log.info("could not decode media: %s: %s", type(e).__name__, e)
