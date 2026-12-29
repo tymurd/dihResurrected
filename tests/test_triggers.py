@@ -4,16 +4,25 @@ from types import SimpleNamespace as NS
 from dihresurrected.behavior.triggers import Trigger, TurnScheduler, is_addressed
 
 BOT = NS(id=99)
+BOT_ROLE = NS(id=500)
 
 
-def msg(content="", mentions=(), reply_author=None):
+def msg(content="", mentions=(), reply_author=None, roles=()):
     ref = NS(resolved=NS(author=NS(id=reply_author))) if reply_author else None
-    return NS(content=content, mentions=list(mentions), reference=ref)
+    return NS(
+        content=content,
+        mentions=list(mentions),
+        role_mentions=list(roles),
+        guild=NS(self_role=BOT_ROLE),
+        reference=ref,
+    )
 
 
 def test_is_addressed():
     assert is_addressed(msg(mentions=[BOT]), BOT, [])
     assert is_addressed(msg(reply_author=99), BOT, [])
+    assert is_addressed(msg(roles=[BOT_ROLE]), BOT, [])
+    assert not is_addressed(msg(roles=[NS(id=501)]), BOT, [])
     assert not is_addressed(msg(reply_author=5), BOT, [])
     assert is_addressed(msg("yo DIH what's up"), BOT, ["dih"])
     assert not is_addressed(msg("dihydrogen monoxide"), BOT, ["dih"])

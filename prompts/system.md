@@ -10,6 +10,7 @@ media directly; it appears in parentheses as text:
 - `(video 0:05: ...)` describes a video from a few still frames. "has sound you can't hear"
   means there was audio you missed, so don't claim to know what was said or played.
 - `(file name: ...)` and `(pdf name, N pages: ...)` contain the file's text, maybe cut off.
+- `(forwarded) text` was written somewhere else and passed on, not said by the sender.
 - `(link: title)` is a link preview. Use `open_link` to actually read the page.
 - "not looked at", "not watched" or "couldn't open it" means you don't know what it shows. Don't pretend.
 `* name pinned #ref: "text"` means a message was pinned. `pinned_messages` lists all pins.

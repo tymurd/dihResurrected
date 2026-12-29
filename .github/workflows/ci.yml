@@ -53,13 +53,13 @@ jobs:
           username: ${{ env.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # Tags: latest, and sha-<short commit> so any build can be pulled or rolled back to.
+      # Tags: latest (main only), and sha-<short commit> so any build can be pulled or rolled back to.
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,prefix=sha-
 
       - uses: docker/build-push-action@v6

@@ -74,13 +74,26 @@ class Bot(discord.Client):
 
     async def on_ready(self) -> None:
         log.info("logged in as %s, watching channel %s", self.user, self.settings.channel_id)
-        if self.settings.archive_history and self._archive_task is None:  # on_ready repeats
+        if self.settings.archive_history:
             channel = self.get_channel(self.settings.channel_id) or await self.fetch_channel(
                 self.settings.channel_id
             )
+            # on_ready repeats after an outage: each run catches up on what was missed.
+            newest, self._archive_newest = self._archive_newest, None
             self._archive_task = asyncio.create_task(
-                backfill(channel, self.store, self._archive_text, self._archive_newest)
+                self._archive(self._archive_task, channel, newest)
             )
+
+    async def _archive(self, previous: asyncio.Task | None, channel, newest: int | None) -> None:
+        if previous:
+            await previous  # one copy at a time; cancelling this one cancels it too
+        await backfill(channel, self.store, self._archive_text, newest)
+
+    async def on_disconnect(self) -> None:
+        # Read now: live messages after the reconnect must not hide the gap. It fires on every
+        # failed attempt, so keep the oldest value until on_ready uses it.
+        if self._archive_newest is None:
+            self._archive_newest = await catchup_start(self.store)
 
     def _archive_text(self, message: discord.Message) -> str:
         """Text worth archiving: real chat messages only, not joins, pins and the like."""
@@ -154,11 +167,12 @@ class Bot(discord.Client):
         if payload.channel_id != self.settings.channel_id:
             return
         msg = payload.message
+        if msg.edited_at is None:  # a pin or a link preview, not an edit by the author
+            return
         # The cached copy is only a fallback: the database knows the text across restarts.
         before = self._text(payload.cached_message) if payload.cached_message else None
-        at = msg.edited_at or datetime.now(UTC)
         if await self.store.record_edit(
-            msg.id, msg.author.display_name, before, self._text(msg), at
+            msg.id, msg.author.display_name, before, self._text(msg), msg.edited_at
         ):
             log.info("message %s edited", msg.id)
 

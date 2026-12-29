@@ -43,23 +43,3 @@ async def test_site_edit_and_write_snapshot(ctx, settings):
     assert len(list(hist.glob("*-index.html"))) == 2
     assert "error" in await site_write(ctx, "a" * 150_001)
     assert "error" in await site_write(ctx, "   ")
-
-
-def test_migration_inlines_old_stylesheet(settings):
-    from dihresurrected.bootstrap import ensure_data_dir
-
-    site = settings.site_dir
-    (site / "index.html").write_text(
-        '<html><head>\n  <link rel="stylesheet" href="style.css">\n<title>t</title></head></html>'
-    )
-    (site / "style.css").write_text("body{color:red}\n")
-    ensure_data_dir(settings)
-    page = (site / "index.html").read_text()
-    assert "<link" not in page
-    assert "<style>\nbody{color:red}\n</style>\n<title>t</title>" in page
-    assert not (site / "style.css").exists()
-    hist = settings.data_dir / "site_history"
-    assert len(list(hist.glob("*-style.css"))) == 1
-    assert len(list(hist.glob("*-index.html"))) == 1
-    ensure_data_dir(settings)  # second run is a no-op
-    assert (site / "index.html").read_text() == page

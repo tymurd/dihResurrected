@@ -110,6 +110,7 @@ async def test_pinned_messages_tool(ctx, store):
             attachments=[],
             stickers=[],
             embeds=[],
+            message_snapshots=[],
             reactions=[],
         )
 

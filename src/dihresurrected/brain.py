@@ -262,9 +262,10 @@ class Brain:
         )
 
         if result.text:
-            # Use a Discord reply only if the chat has moved on since the trigger message.
+            # Use a Discord reply only if the chat has moved on since the trigger message
+            # (last_message_id also counts what arrived during this turn).
             reply_to = None
-            latest = views[-1].id if views else None
+            latest = max(views[-1].id if views else 0, getattr(channel, "last_message_id", 0) or 0)
             if trigger.message_id and trigger.message_id != latest:
                 # fail_if_not_exists=False: if that message was deleted meanwhile, Discord
                 # sends a normal message instead of rejecting the whole reply.

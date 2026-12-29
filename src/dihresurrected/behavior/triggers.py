@@ -1,7 +1,7 @@
 """Deciding when to run a turn.
 
 Three reasons to run a turn:
-  addressed  a mention, a reply to the bot, or its name in the text: always a full turn
+  addressed  a mention (user or bot role), a reply to the bot, or its name in the text: always a full turn
   chatter    any other message: the brain asks the gate whether to jump in
   heartbeat  a random wakeup when the chat is quiet (behavior/heartbeat.py)
 
@@ -31,6 +31,9 @@ class Trigger:
 
 def is_addressed(message: Any, bot_user: Any, names: Iterable[str]) -> bool:
     if any(u.id == bot_user.id for u in message.mentions):
+        return True
+    # The bot's own role has its name too, so people pick it in the @ menu by mistake.
+    if message.guild and message.guild.self_role in message.role_mentions:
         return True
     ref = message.reference
     resolved = getattr(ref, "resolved", None) if ref else None

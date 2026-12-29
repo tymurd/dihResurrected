@@ -9,6 +9,12 @@ def test_split_on_blank_lines_and_merge_overflow():
     assert split_reply("  \n\n ") == []
 
 
+def test_split_keeps_code_blocks_whole_and_never_floods():
+    code = "```py\na = 1\n\nb = 2\n```"
+    assert split_reply(code) == [code]
+    assert len(split_reply("word " * 3000)) == 3
+
+
 def test_chunk_respects_limit():
     pieces = chunk("word " * 1000, limit=100)
     assert all(len(p) <= 100 for p in pieces) and "".join(pieces).count("word") == 1000
