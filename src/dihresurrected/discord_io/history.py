@@ -176,15 +176,15 @@ def stored_text(v: MsgView) -> str:
 
 @dataclass(frozen=True)
 class MsgEvent:
-    """A recorded edit or deletion of a channel message."""
+    """A recorded edit or deletion of a channel message, or the tools the bot used in a turn."""
 
     id: int
-    message_id: int
-    kind: str  # edit | delete
+    message_id: int  # 0 for tools
+    kind: str  # edit | delete | tools
     author: str
     before: str | None  # None when the bot never saw the earlier text
-    after: str | None  # new text for edits, None for deletes
-    edit_no: int  # 1 for the first edit of a message, 2 for the second, ...; 0 for deletes
+    after: str | None  # new text for edits, the calls for tools, None for deletes
+    edit_no: int  # 1 for the first edit of a message, 2 for the second, ...; 0 otherwise
     at: datetime
 
 
@@ -196,6 +196,8 @@ def _quote(text: str | None) -> str:
 
 def render_event(e: MsgEvent, ref: str, tz: ZoneInfo) -> str:
     ts = e.at.astimezone(tz).strftime("%H:%M")
+    if e.kind == "tools":
+        return f"[{ts}] * you used tools: {e.after}"
     if e.kind == "edit":
         return (
             f"[{ts}] * {e.author} edited #{ref} (edit {e.edit_no}): "
@@ -239,7 +241,8 @@ class StickyWindow:
 
     Grows until it holds more than `max_size` lines, then drops back to the newest `min_size`.
     Between trims the start of the window never moves, so the prompt prefix stays cacheable.
-    Each line is keyed by its message id, or None for event lines (edits, deletions).
+    Each line is keyed by its message id, or None for event lines (edits, deletions,
+    tool use).
     """
 
     min_size: int

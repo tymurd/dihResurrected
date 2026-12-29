@@ -237,8 +237,13 @@ class Store:
         await self.db.execute("DELETE FROM messages WHERE message_id = ?", (message_id,))
         await self.db.commit()
 
+    async def record_tools(self, calls: list[str], at: datetime) -> None:
+        """Record which tools the bot used in one turn, for the transcript."""
+        await self._add_event(0, "tools", "you", None, "; ".join(calls), 0, at)
+        await self.db.commit()
+
     async def events_since(self, last_id: int) -> list[MsgEvent]:
-        """Edits and deletions recorded after event `last_id`, oldest first."""
+        """Edits, deletions and tool use recorded after event `last_id`, oldest first."""
         async with self.db.execute(
             "SELECT id, message_id, kind, author, before, after, edit_no, at"
             " FROM message_events WHERE id > ? ORDER BY id",
@@ -248,7 +253,7 @@ class Store:
         return [MsgEvent(*r[:7], at=datetime.fromisoformat(r[7])) for r in rows]
 
     async def prune_events(self, days: int = 30) -> None:
-        """Forget edit/delete events older than `days`. Message text is kept: it is the
+        """Forget events older than `days`. Message text is kept: it is the
         searchable archive (search_messages)."""
         cutoff = datetime.now(UTC) - timedelta(days=days)
         await self.db.execute("DELETE FROM message_events WHERE at < ?", (cutoff.isoformat(),))

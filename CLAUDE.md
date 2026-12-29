@@ -33,6 +33,7 @@ reading, self-editing persona, reactions, and editing a small nginx-served site.
   the `turn ... | prompt: ...` log line after prompt changes: it shows the cache % and which
   section changed. Edits and deletions never rewrite old lines:
   they are appended as event lines (`message_events` table, `render_event`).
+  Tool use is logged the same way, one line per turn: the calls with shortened arguments, never results.
 - **The chat model is text-only.** Media gets to it only as captions from `llm/vision.py`.
 - **Tools never raise.** Return an error string the model can act on.
 - **File tools are sandboxed.** Memory paths stay inside `data/memory/`, site tools only

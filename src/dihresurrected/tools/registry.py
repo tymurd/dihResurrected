@@ -44,6 +44,7 @@ class ToolContext:
     http: Any = None  # shared httpx.AsyncClient for web tools
     silent: bool = False  # set by stay_silent to end the turn without a message
     notes: list[str] = field(default_factory=list)  # free-form log of what tools did
+    calls: list[str] = field(default_factory=list)  # short form of each call, for the transcript
 
 
 def _json_type(annotation: Any) -> dict[str, Any]:
