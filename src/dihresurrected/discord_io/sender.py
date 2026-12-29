@@ -45,8 +45,8 @@ def split_reply(text: str, max_parts: int = MAX_PARTS) -> list[str]:
 
 
 def typing_delay(text: str) -> float:
-    """Roughly 30 chars/s with a floor and a cap, so long replies don't stall forever."""
-    return min(0.6 + len(text) * 0.033, 7.0)
+    """Roughly 12 chars/s. The cap keeps 3 parts under the 30s a shutdown waits for a reply."""
+    return min(0.8 + len(text) * 0.08, 9.0)
 
 
 async def send_reply(
