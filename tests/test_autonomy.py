@@ -211,11 +211,12 @@ async def test_chatter_outside_engaged_window_needs_the_roll(settings, store):
 async def test_gate_none_sends_nothing(settings, store):
     llm = FakeLLM(text("none"))
     b = brain(settings, store, llm, rng=Rng(value=0.01))  # roll passes
-    ch = Channel(chat())
+    ch = Channel(chat(bot_spoke_at=2))
     res = await b.run_turn(ch, 99, Trigger("chatter", 1004, "alice"))
     assert res.silent and ch.sent == [] and len(llm.calls) == 1
     assert llm.calls[0]["tool_choice"] == "none"
-    assert llm.calls[0]["messages"][1]["content"].endswith(GATE_TAIL)
+    prompt = llm.calls[0]["messages"][1]["content"]
+    assert prompt.endswith(f"You wrote 1 of the last 6 messages.\n{GATE_TAIL}")
 
 
 async def test_gate_reply_runs_a_turn_on_the_same_cached_prefix(settings, store):

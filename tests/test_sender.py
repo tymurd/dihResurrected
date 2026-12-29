@@ -21,7 +21,7 @@ def test_chunk_respects_limit():
 
 
 def test_typing_delay_bounds():
-    assert 0.6 <= typing_delay("hi") < 1 and typing_delay("x" * 5000) == 7.0
+    assert 0.8 <= typing_delay("hi") < 1 and typing_delay("x" * 5000) == 9.0
 
 
 class FakeChannel:

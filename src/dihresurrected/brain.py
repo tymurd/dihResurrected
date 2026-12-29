@@ -45,10 +45,15 @@ from .tools.registry import ToolContext, ToolRegistry
 log = logging.getLogger(__name__)
 
 GATE_TAIL = (
-    "Nobody is talking to you right now; this is the group chatting. Would you, as your "
-    "persona, jump in at this exact moment? Real people mostly just read along. Jump in only if "
-    "you have something worth saying, someone said something you'd really react to, or the "
-    "conversation is about you or includes you.\n"
+    "Nobody tagged you. Decide whether you, as your persona, would send something right now. "
+    "First work out who the newest messages are for.\n"
+    "- They are for you: someone answers what you just said, asks you something, or talks "
+    "about you. Usually reply, don't leave them hanging. If the exchange has run its course "
+    '("lol", "ok"), react or none.\n'
+    "- They are for each other: usually none. You're one of several friends here and people "
+    "mostly read along. Reply only if you have something specific to add that they'd miss, "
+    "not just because you could comment. If you already wrote more than your share lately, "
+    "let them talk.\n"
     "Answer with one word: reply (write a message), react (an emoji reaction is enough), or "
     "none."
 )
@@ -168,7 +173,7 @@ class Brain:
             ref = await self.store.ref_for(trigger.message_id)
             lines.append(f"{trigger.author} is talking to you (#{ref}).")
         elif trigger.reason == "reply":
-            lines.append("Nobody addressed you, but you decided to jump into the conversation.")
+            lines.append("Nobody tagged you, but you decided to jump into the conversation.")
         elif trigger.reason == "react":
             lines.append(
                 "Nobody addressed you, but something deserves a reaction: use the react tool. "
@@ -195,9 +200,11 @@ class Brain:
         cutoff = self.now() - timedelta(minutes=self.settings.engaged_minutes)
         return any(v.is_self and v.created_at >= cutoff for v in views)
 
-    async def gate(self, parts: PromptParts) -> tuple[str, Usage | None]:
+    async def gate(self, parts: PromptParts, views: list[MsgView]) -> tuple[str, Usage | None]:
         """reply | react | none. Same prompt prefix as a turn, so it is mostly cached."""
-        messages = build_messages(replace(parts, tail=GATE_TAIL))
+        recent = views[-20:]
+        share = f"You wrote {sum(v.is_self for v in recent)} of the last {len(recent)} messages."
+        messages = build_messages(replace(parts, tail=f"{share}\n{GATE_TAIL}"))
         try:
             res = await self.llm.chat(
                 messages,
@@ -240,7 +247,7 @@ class Brain:
         usage = Usage()
         reason = trigger.reason
         if trigger.reason == "chatter":
-            decision, gate_usage = await self.gate(parts)
+            decision, gate_usage = await self.gate(parts, views)
             usage.add(gate_usage)
             reason = f"chatter (engaged={engaged}) -> gate: {decision}"
             if decision == "none":
