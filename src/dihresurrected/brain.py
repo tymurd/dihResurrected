@@ -79,7 +79,7 @@ class Brain:
         self.agent = Agent(llm, registry, settings.max_agent_steps)
         self.window = StickyWindow(settings.history_min, settings.history_max)
         self.tz = ZoneInfo(settings.tz)
-        self.last_event_id = 0  # newest edit/delete event already in the window
+        self.last_event_id = 0  # newest event already in the window
         self.llm = llm
         self.rng = rng or random.Random()
         self.quiet = parse_quiet_hours(settings.quiet_hours)
@@ -145,7 +145,7 @@ class Brain:
             (v.id, v.id, render_line(v, refs, self.tz)) for v in fresh
         ]
         for e in events:
-            ref = await self.store.ref_for(e.message_id)
+            ref = await self.store.ref_for(e.message_id) if e.message_id else ""
             items.append((snowflake_at(e.at), None, render_event(e, ref, self.tz)))
         items.sort(key=lambda it: it[0])
         self.window.extend((mid, line) for _, mid, line in items)
@@ -256,7 +256,11 @@ class Brain:
             trigger = replace(trigger, reason=decision)
         parts = replace(parts, tail=await self.tail(trigger, views))
         ctx = ToolContext(settings=self.settings, store=self.store, channel=channel, http=self.http)
-        result = await self.agent.run(build_messages(parts), ctx)
+        try:
+            result = await self.agent.run(build_messages(parts), ctx)
+        finally:  # even if the model call died halfway, the tools before it did run
+            if ctx.calls:
+                await self.store.record_tools(ctx.calls, self.now())
         usage.add(result.usage)
         log.info(
             "turn %s | steps=%d silent=%s | %s | prompt: %s%s",
